@@ -160,15 +160,22 @@ test('Batch3-R4796384679: Mode-split 3-tier PII — solo preserves ordinary name
   assert.equal(approved.pii_review_required, false);
   assert.ok(approved.markdown.includes('[某相关方]'));
 
-  // 3. Delegated mode with explicit known_names & known_companies -> deterministic replacement
+  // 3. Delegated mode with explicit known_names & known_companies -> deterministic replacement + still requires PII review gate
   const delKnown = compileDeliverables(delState, 'converged', {
     known_names: ['张三'],
     known_companies: ['蓝海工作室'],
   });
-  assert.equal(delKnown.pre_session_brief.delivery_status, 'deliverable');
+  assert.equal(delKnown.pre_session_brief.delivery_status, 'needs_pii_review');
+  assert.equal(delKnown.pre_session_brief.pii_review_required, true);
   assert.equal(delKnown.pre_session_brief.guardrail_passed, true);
-  assert.ok(!delKnown.pre_session_brief.markdown.includes('张三'));
-  assert.ok(!delKnown.pre_session_brief.markdown.includes('蓝海工作室'));
+  assert.ok(!delKnown.pre_session_brief.review_preview_markdown.includes('张三'));
+  assert.ok(!delKnown.pre_session_brief.review_preview_markdown.includes('蓝海工作室'));
   assert.equal(delKnown.pre_session_brief.core_demands.length, 1);
-  assert.equal(delKnown.pre_session_brief.pii_review_required, false);
+  assert.ok(
+    delKnown.pre_session_brief.pii_redactions.every((r) => r.source === 'known_list'),
+    'Known names and companies must be deterministically replaced via Tier 1 known_list',
+  );
+  const delKnownApproved = approveBriefAfterPIIReview(delKnown.pre_session_brief);
+  assert.equal(delKnownApproved.delivery_status, 'deliverable');
+  assert.ok(!delKnownApproved.markdown.includes('张三'));
 });

@@ -152,7 +152,6 @@ export function compileDeliverables(
 
   const active = state.graph.nodes.filter((n) => n.status !== 'rejected');
   const allRedactions: PIIRedaction[] = [];
-  let heuristicHitCount = 0;
   const isDelegated = state.flow_mode === 'delegated';
 
   const redactAndSanitize = (raw: string): string => {
@@ -162,7 +161,6 @@ export function compileDeliverables(
     }
     const r = redactPII(raw, options);
     allRedactions.push(...r.redactions);
-    heuristicHitCount += r.heuristic_hit_count;
     return sanitizeBriefText(r.redacted_text);
   };
 
@@ -246,7 +244,6 @@ export function compileDeliverables(
     if (isDelegated) {
       const secondPass = redactPII(sanitized, options);
       allRedactions.push(...secondPass.redactions);
-      heuristicHitCount += secondPass.heuristic_hit_count;
       markdown = secondPass.redacted_text;
     } else {
       markdown = sanitized;
@@ -254,9 +251,9 @@ export function compileDeliverables(
     guardrail = checkBriefGuardrails(markdown);
   }
 
-  const hasKnownList =
-    (options.known_names?.length ?? 0) > 0 || (options.known_companies?.length ?? 0) > 0;
-  const finalPiiReviewRequired = isDelegated && (!hasKnownList || heuristicHitCount > 0);
+  // Known-list is redaction input, never proof of complete PII coverage:
+  // every delegated brief must pass the respondent's needs_pii_review gate.
+  const finalPiiReviewRequired = isDelegated;
 
   let preSessionBrief: PreSessionBrief;
   if (!guardrail.passed) {
