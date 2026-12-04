@@ -364,7 +364,7 @@ export interface PIIRedaction {
   source?: 'known_list' | 'heuristic';
 }
 
-export interface PreSessionBrief {
+export interface PreSessionBriefBase {
   session_id: string;
   topic: string;
   generated_at: string;
@@ -381,13 +381,29 @@ export interface PreSessionBrief {
   /** Only populated with neutral tips when explicitly approved by respondent (R10). */
   communication_notes: string[];
   pii_redactions: PIIRedaction[];
-  /** True in delegated mode when known_names/known_companies is missing or heuristic PII masking fired. */
-  pii_review_required?: boolean;
   guardrail_passed: boolean;
   guardrail_violations: GuardrailViolation[];
-  markdown: string;
   disclaimer: string;
 }
+
+export interface DeliverablePreSessionBrief extends PreSessionBriefBase {
+  delivery_status: 'deliverable';
+  pii_review_required: false;
+  markdown: string;
+}
+
+export interface NeedsPIIReviewPreSessionBrief extends PreSessionBriefBase {
+  delivery_status: 'needs_pii_review';
+  pii_review_required: true;
+  /** Third-party deliverable markdown is withheld at type & runtime level until explicit PII review approval. */
+  markdown?: never;
+  /** Preview shown ONLY to the respondent for manual PII review before release. */
+  review_preview_markdown: string;
+}
+
+export type PreSessionBrief =
+  | DeliverablePreSessionBrief
+  | NeedsPIIReviewPreSessionBrief;
 
 export interface CompiledDeliverables {
   self_insight_card: SelfInsightCard;
@@ -451,6 +467,8 @@ export interface TraceStoragePolicy {
   retention_hours: number;
 }
 
+// TODO(Step 3 server/): Re-introduce TRACE_STORE_RAW_TEXT & TRACE_RETENTION_HOURS env loaders
+// when server/ runtime config is wired up. Safe hardcoded defaults stay active until then.
 export const DEFAULT_TRACE_POLICY: TraceStoragePolicy = {
   store_raw_user_text: false,
   store_rejected_drafts: false,

@@ -124,6 +124,7 @@ test('Batch2-R4796384522: compileDeliverables fails closed into deterministic sa
   }).state;
 
   const deliverables = compileDeliverables(state, 'converged');
+  assert.equal(deliverables.pre_session_brief.delivery_status, 'deliverable');
   const check = checkBriefGuardrails(deliverables.pre_session_brief.markdown);
 
   assert.equal(

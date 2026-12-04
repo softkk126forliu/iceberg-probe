@@ -20,10 +20,12 @@ import { checkBriefGuardrails, redactPII, RedactPIIOptions } from './guardrails.
 import {
   CompiledDeliverables,
   ConvergenceStatus,
+  DeliverablePreSessionBrief,
   IcebergNode,
   NON_MEDICAL_DISCLAIMER,
   PIIRedaction,
   PreSessionBrief,
+  PreSessionBriefBase,
   SelfInsightCard,
   SessionState,
 } from './types.js';
@@ -75,7 +77,9 @@ function buildSelfInsightCard(
   };
 }
 
-function renderBriefMarkdown(brief: Omit<PreSessionBrief, 'markdown' | 'guardrail_passed' | 'guardrail_violations'>): string {
+function renderBriefMarkdown(
+  brief: Omit<PreSessionBriefBase, 'guardrail_passed' | 'guardrail_violations'>,
+): string {
   const lines: string[] = [
     `# 会前 23 小时意图冰山简报`,
     '',
@@ -219,11 +223,7 @@ export function compileDeliverables(
 
   const redactedTopic = redactAndSanitize(state.topic);
 
-  const hasKnownList =
-    (options.known_names?.length ?? 0) > 0 || (options.known_companies?.length ?? 0) > 0;
-  const piiReviewRequired = isDelegated && (!hasKnownList || heuristicHitCount > 0);
-
-  const briefCore = {
+  const briefCore: Omit<PreSessionBriefBase, 'guardrail_passed' | 'guardrail_violations'> = {
     session_id: state.session_id,
     topic: redactedTopic,
     generated_at: nowIso,
@@ -234,7 +234,6 @@ export function compileDeliverables(
     unresolved_tensions: unresolvedTensions,
     communication_notes: communicationNotes,
     pii_redactions: allRedactions,
-    pii_review_required: piiReviewRequired,
     disclaimer: NON_MEDICAL_DISCLAIMER,
   };
 
@@ -255,11 +254,19 @@ export function compileDeliverables(
     guardrail = checkBriefGuardrails(markdown);
   }
 
+  const hasKnownList =
+    (options.known_names?.length ?? 0) > 0 || (options.known_companies?.length ?? 0) > 0;
+  const finalPiiReviewRequired = isDelegated && (!hasKnownList || heuristicHitCount > 0);
+
   let preSessionBrief: PreSessionBrief;
   if (!guardrail.passed) {
+    const safeTopic =
+      !finalPiiReviewRequired && checkBriefGuardrails(briefCore.topic).passed
+        ? briefCore.topic
+        : '会前沟通准备';
     const safeCore = {
       ...briefCore,
-      topic: checkBriefGuardrails(briefCore.topic).passed ? briefCore.topic : '会前沟通准备',
+      topic: safeTopic,
       low_confidence_warning: true,
       core_demands: [],
       background_assumptions: [],
@@ -279,13 +286,26 @@ export function compileDeliverables(
     const safeCheck = checkBriefGuardrails(safeMarkdown);
     preSessionBrief = {
       ...safeCore,
+      delivery_status: 'deliverable',
+      pii_review_required: false,
       guardrail_passed: safeCheck.passed,
       guardrail_violations: guardrail.violations,
       markdown: safeMarkdown,
     };
+  } else if (finalPiiReviewRequired) {
+    preSessionBrief = {
+      ...briefCore,
+      delivery_status: 'needs_pii_review',
+      pii_review_required: true,
+      guardrail_passed: true,
+      guardrail_violations: [],
+      review_preview_markdown: markdown,
+    };
   } else {
     preSessionBrief = {
       ...briefCore,
+      delivery_status: 'deliverable',
+      pii_review_required: false,
       guardrail_passed: true,
       guardrail_violations: [],
       markdown,
@@ -295,5 +315,53 @@ export function compileDeliverables(
   return {
     self_insight_card: selfCard,
     pre_session_brief: preSessionBrief,
+  };
+}
+
+/**
+ * Explicit respondent approval gate that converts a `needs_pii_review` brief into
+ * a `deliverable` brief after re-verifying brief guardrails.
+ */
+export function approveBriefAfterPIIReview(
+  brief: PreSessionBrief,
+): DeliverablePreSessionBrief {
+  if (brief.delivery_status === 'deliverable') {
+    return brief;
+  }
+  const check = checkBriefGuardrails(brief.review_preview_markdown);
+  const { review_preview_markdown, delivery_status: _s, pii_review_required: _p, ...base } = brief;
+  if (!check.passed) {
+    const safeMarkdown = [
+      '# 会前 23 小时意图冰山简报（安全降级模板）',
+      '',
+      '- **会谈主题**：会前沟通准备',
+      `- **生成时间**：${base.generated_at}`,
+      '- **状态说明**：核准前护栏复检未通过，已按 fail-closed 策略暂扣原文内容。',
+      '',
+      '---',
+      `_${base.disclaimer}_`,
+    ].join('\n');
+    return {
+      ...base,
+      topic: '会前沟通准备',
+      low_confidence_warning: true,
+      core_demands: [],
+      background_assumptions: [],
+      unresolved_tensions: [],
+      communication_notes: [],
+      delivery_status: 'deliverable',
+      pii_review_required: false,
+      guardrail_passed: checkBriefGuardrails(safeMarkdown).passed,
+      guardrail_violations: check.violations,
+      markdown: safeMarkdown,
+    };
+  }
+  return {
+    ...base,
+    delivery_status: 'deliverable',
+    pii_review_required: false,
+    guardrail_passed: true,
+    guardrail_violations: [],
+    markdown: review_preview_markdown,
   };
 }

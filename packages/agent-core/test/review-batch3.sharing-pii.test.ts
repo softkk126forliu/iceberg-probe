@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import {
   applyDiagnosisToState,
   applyUserNodeEdit,
+  approveBriefAfterPIIReview,
   compileDeliverables,
   createSessionState,
 } from '../src/index.js';
@@ -103,6 +104,7 @@ test('Batch3-R4796384440: solo mode honors share_approved=false and excludes unc
   );
 
   const { pre_session_brief } = compileDeliverables(state, 'converged');
+  assert.equal(pre_session_brief.delivery_status, 'deliverable');
   assert.equal(pre_session_brief.core_demands.length, 1);
   assert.equal(pre_session_brief.core_demands[0]!.label, '优先选择有长期技术积累的方向');
   assert.ok(!pre_session_brief.markdown.includes('个人隐藏'));
@@ -124,10 +126,11 @@ test('Batch3-R4796384679: Mode-split 3-tier PII — solo preserves ordinary name
   }).state;
 
   const soloRes = compileDeliverables(soloState, 'converged');
+  assert.equal(soloRes.pre_session_brief.delivery_status, 'deliverable');
   assert.ok(soloRes.pre_session_brief.markdown.includes('张三'), 'Solo brief must preserve ordinary name');
   assert.ok(soloRes.self_insight_card.core_B[0]!.label.includes('张三'));
 
-  // 2. Delegated mode with unlisted ordinary name "张三" -> localized mask + pii_review_required=true (NOT rejected!)
+  // 2. Delegated mode with unlisted ordinary name "张三" -> localized mask + needs_pii_review gate (NOT rejected!)
   let delState = createSessionState({
     session_id: 'b3-del-pii-heuristic',
     topic: '与张三在蓝海工作室的排期沟通',
@@ -143,17 +146,26 @@ test('Batch3-R4796384679: Mode-split 3-tier PII — solo preserves ordinary name
   const delHeuristic = compileDeliverables(delState, 'converged');
   assert.equal(delHeuristic.pre_session_brief.guardrail_passed, true);
   assert.equal(delHeuristic.pre_session_brief.core_demands.length, 1, 'Should locally mask, not reject whole brief');
-  assert.ok(!delHeuristic.pre_session_brief.markdown.includes('张三'), 'Unlisted ordinary name 张三 must be masked');
-  assert.ok(!delHeuristic.pre_session_brief.markdown.includes('蓝海工作室'), 'Unlisted org 蓝海工作室 must be masked');
-  assert.ok(delHeuristic.pre_session_brief.markdown.includes('[某相关方]'));
-  assert.ok(delHeuristic.pre_session_brief.markdown.includes('[某机构]'));
+  assert.equal(delHeuristic.pre_session_brief.delivery_status, 'needs_pii_review');
   assert.equal(delHeuristic.pre_session_brief.pii_review_required, true);
+  assert.equal(delHeuristic.pre_session_brief.markdown, undefined);
+  assert.ok(!delHeuristic.pre_session_brief.review_preview_markdown.includes('张三'), 'Unlisted ordinary name 张三 must be masked');
+  assert.ok(!delHeuristic.pre_session_brief.review_preview_markdown.includes('蓝海工作室'), 'Unlisted org 蓝海工作室 must be masked');
+  assert.ok(delHeuristic.pre_session_brief.review_preview_markdown.includes('[某相关方]'));
+  assert.ok(delHeuristic.pre_session_brief.review_preview_markdown.includes('[某机构]'));
+
+  // Explicit approval converts needs_pii_review -> deliverable
+  const approved = approveBriefAfterPIIReview(delHeuristic.pre_session_brief);
+  assert.equal(approved.delivery_status, 'deliverable');
+  assert.equal(approved.pii_review_required, false);
+  assert.ok(approved.markdown.includes('[某相关方]'));
 
   // 3. Delegated mode with explicit known_names & known_companies -> deterministic replacement
   const delKnown = compileDeliverables(delState, 'converged', {
     known_names: ['张三'],
     known_companies: ['蓝海工作室'],
   });
+  assert.equal(delKnown.pre_session_brief.delivery_status, 'deliverable');
   assert.equal(delKnown.pre_session_brief.guardrail_passed, true);
   assert.ok(!delKnown.pre_session_brief.markdown.includes('张三'));
   assert.ok(!delKnown.pre_session_brief.markdown.includes('蓝海工作室'));

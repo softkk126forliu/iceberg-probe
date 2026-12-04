@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import {
   InMemoryMemoryStore,
   MockLLMProvider,
+  approveBriefAfterPIIReview,
   createSessionState,
   handleUserNodeEdit,
   runBaselineTurn,
@@ -128,7 +129,13 @@ test('E2E Acceptance #1, #2, #3, #5 + PII/R10 + Longitudinal Memory: Full 6-turn
   assert.equal(state.phase, 'completed');
   assert.ok(t6.deliverables);
 
-  const brief = t6.deliverables.pre_session_brief;
+  const rawBrief = t6.deliverables.pre_session_brief;
+  assert.equal(rawBrief.delivery_status, 'needs_pii_review');
+  assert.equal(rawBrief.pii_review_required, true);
+  assert.equal(rawBrief.markdown, undefined);
+
+  const brief = approveBriefAfterPIIReview(rawBrief);
+  assert.equal(brief.delivery_status, 'deliverable');
   assert.equal(brief.guardrail_passed, true);
   assert.equal(brief.low_confidence_warning, false);
   assert.equal(brief.core_demands.length, 1);
@@ -218,6 +225,7 @@ test('E2E Acceptance #5: Budget exhaustion outputs unconverged low-confidence br
   assert.equal(t2.route?.node, 'CONVERGE_BRIEF');
   assert.equal(t2.route?.convergence_status, 'unconverged_budget_exhausted');
   assert.ok(t2.deliverables);
+  assert.equal(t2.deliverables.pre_session_brief.delivery_status, 'deliverable');
   assert.equal(t2.deliverables.pre_session_brief.low_confidence_warning, true);
   assert.match(t2.deliverables.pre_session_brief.markdown, /未触底收敛/);
 

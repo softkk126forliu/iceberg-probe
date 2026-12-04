@@ -160,6 +160,7 @@ export async function runTurn(
 
   // --------------------------------------------------------------------------
   // Pre-Layer 0: Single-Entry Crisis Gate (R1, R8, R9)
+  // TODO(Step 3 server/): Wire CRISIS_HOTLINE_REGION env var here once server/ config loader lands.
   // --------------------------------------------------------------------------
   const runClassifier = shouldInvokeCrisisClassifier(classifierMode, userInput);
   const crisis = await evaluateCrisisGate(userInput, {
