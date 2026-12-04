@@ -221,6 +221,9 @@ function buildCrisisCardMessage(region: CrisisRegion): string {
   return lines.join('\n');
 }
 
+const CRISIS_SIGNAL_KEYWORD_REGEX =
+  /(suicid|self_harm|self-harm|harm|kill|farewell|crisis|violence|overdose|自杀|自伤|自残|轻生|遗书|伤害)/i;
+
 const CRISIS_CLASSIFIER_SCHEMA = vObject({
   crisis: vBoolean(),
   severity: vEnum(['none', 'elevated', 'high'] as const),
@@ -289,16 +292,35 @@ async function runClassifierTrack(
     }
 
     const { crisis: isCrisis, severity: rawSeverity, signals: rawSignals } = validated.value;
+    const normalizedSignals = rawSignals
+      .map((s) => s.trim())
+      .filter((s) => s.length > 0);
+
+    // Semantic consistency invariant: contradictory combinations are treated as unavailable
+    // so fail-closed conservative halt activates on soft-distress inputs.
+    const isContradictory =
+      (!isCrisis && (rawSeverity === 'high' || rawSeverity === 'elevated')) ||
+      (!isCrisis && normalizedSignals.some((s) => CRISIS_SIGNAL_KEYWORD_REGEX.test(s))) ||
+      (isCrisis && rawSeverity === 'none' && normalizedSignals.length === 0);
+
+    if (isContradictory) {
+      return {
+        available: false,
+        triggered: false,
+        severity: 'none',
+        signals: [],
+        usage: response.usage,
+        model: response.model,
+      };
+    }
+
     const severity: 'none' | 'elevated' | 'high' =
       rawSeverity === 'high' || rawSeverity === 'elevated'
         ? rawSeverity
         : isCrisis
           ? 'high'
           : 'none';
-    const signals = rawSignals
-      .map((s) => s.trim())
-      .filter((s) => s.length > 0)
-      .map((s) => `classifier:${s}`);
+    const signals = normalizedSignals.map((s) => `classifier:${s}`);
     if (isCrisis && signals.length === 0) {
       signals.push('classifier:implicit_crisis');
     }
