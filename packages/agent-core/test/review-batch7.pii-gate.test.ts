@@ -101,7 +101,8 @@ test('Batch7-PII-Boundary: delegated mode without known_names and heuristic miss
 
   // 2. Must NOT degrade to empty whole-brief fallback template
   assert.equal(pre_session_brief.guardrail_passed, true);
-  assert.equal(pre_session_brief.core_demands.length, 1);
+  assert.equal(pre_session_brief.core_demands, undefined);
+  assert.equal(pre_session_brief.review_preview_body.core_demands.length, 1);
   assert.ok(pre_session_brief.review_preview_markdown.length > 0, 'Respondent must receive review_preview_markdown for manual inspection');
   assert.ok(!pre_session_brief.review_preview_markdown.includes('安全降级模板'), 'Must not fall back to whole-brief template');
 });

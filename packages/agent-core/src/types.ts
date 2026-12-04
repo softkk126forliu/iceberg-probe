@@ -364,12 +364,19 @@ export interface PIIRedaction {
   source?: 'known_list' | 'heuristic';
 }
 
-export interface PreSessionBriefBase {
+export interface PreSessionBriefMeta {
   session_id: string;
   topic: string;
   generated_at: string;
   convergence_status: ConvergenceStatus;
   low_confidence_warning: boolean;
+  pii_redactions: PIIRedaction[];
+  guardrail_passed: boolean;
+  guardrail_violations: GuardrailViolation[];
+  disclaimer: string;
+}
+
+export interface PreSessionBriefBody {
   core_demands: Array<{
     id: string;
     label: string;
@@ -380,27 +387,33 @@ export interface PreSessionBriefBase {
   unresolved_tensions: string[];
   /** Only populated with neutral tips when explicitly approved by respondent (R10). */
   communication_notes: string[];
-  pii_redactions: PIIRedaction[];
-  guardrail_passed: boolean;
-  guardrail_violations: GuardrailViolation[];
-  disclaimer: string;
 }
 
-export interface DeliverablePreSessionBrief extends PreSessionBriefBase {
+export type PreSessionBriefBase = PreSessionBriefMeta & PreSessionBriefBody;
+
+export interface DeliverablePreSessionBrief
+  extends PreSessionBriefMeta,
+    PreSessionBriefBody {
   delivery_status: 'deliverable';
   pii_review_required: false;
   markdown: string;
 }
 
-export interface NeedsPIIReviewPreSessionBrief extends PreSessionBriefBase {
+export interface NeedsPIIReviewPreSessionBrief extends PreSessionBriefMeta {
   delivery_status: 'needs_pii_review';
   pii_review_required: true;
   /** Number of heuristic PII redactions detected; consumed by approval gate to block blind promotion. */
   unresolved_pii_count: number;
-  /** Third-party deliverable markdown is withheld at type & runtime level until explicit PII review approval. */
+  /** All deliverable representations are withheld at type & runtime level until explicit PII review approval. */
   markdown?: never;
+  core_demands?: never;
+  background_assumptions?: never;
+  unresolved_tensions?: never;
+  communication_notes?: never;
   /** Preview shown ONLY to the respondent for manual PII review before release. */
   review_preview_markdown: string;
+  /** Structured preview held exclusively for respondent review/editing before release. */
+  review_preview_body: PreSessionBriefBody;
 }
 
 export type PreSessionBrief =

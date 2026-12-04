@@ -26,6 +26,8 @@ import {
   PIIRedaction,
   PreSessionBrief,
   PreSessionBriefBase,
+  PreSessionBriefBody,
+  PreSessionBriefMeta,
   SelfInsightCard,
   SessionState,
 } from './types.js';
@@ -223,21 +225,24 @@ export function compileDeliverables(
 
   const redactedTopic = redactAndSanitize(state.topic);
 
-  const briefCore: Omit<PreSessionBriefBase, 'guardrail_passed' | 'guardrail_violations'> = {
+  const briefMeta: Omit<PreSessionBriefMeta, 'guardrail_passed' | 'guardrail_violations'> = {
     session_id: state.session_id,
     topic: redactedTopic,
     generated_at: nowIso,
     convergence_status: convergenceStatus,
     low_confidence_warning: lowConfidenceWarning,
-    core_demands: coreDemands,
-    background_assumptions: backgroundAssumptions,
-    unresolved_tensions: unresolvedTensions,
-    communication_notes: communicationNotes,
     pii_redactions: allRedactions,
     disclaimer: NON_MEDICAL_DISCLAIMER,
   };
 
-  let markdown = renderBriefMarkdown(briefCore);
+  const briefBody: PreSessionBriefBody = {
+    core_demands: coreDemands,
+    background_assumptions: backgroundAssumptions,
+    unresolved_tensions: unresolvedTensions,
+    communication_notes: communicationNotes,
+  };
+
+  let markdown = renderBriefMarkdown({ ...briefMeta, ...briefBody });
 
   // R6: Mandatory brief guardrail check (sanitize + re-check; fail closed to safe deterministic brief)
   let guardrail = checkBriefGuardrails(markdown);
@@ -261,13 +266,15 @@ export function compileDeliverables(
   let preSessionBrief: PreSessionBrief;
   if (!guardrail.passed) {
     const safeTopic =
-      !finalPiiReviewRequired && checkBriefGuardrails(briefCore.topic).passed
-        ? briefCore.topic
+      !finalPiiReviewRequired && checkBriefGuardrails(briefMeta.topic).passed
+        ? briefMeta.topic
         : '会前沟通准备';
-    const safeCore = {
-      ...briefCore,
+    const safeMeta = {
+      ...briefMeta,
       topic: safeTopic,
       low_confidence_warning: true,
+    };
+    const emptyBody: PreSessionBriefBody = {
       core_demands: [],
       background_assumptions: [],
       unresolved_tensions: [],
@@ -276,27 +283,29 @@ export function compileDeliverables(
     const safeMarkdown = [
       '# 会前 23 小时意图冰山简报（安全降级模板）',
       '',
-      `- **会谈主题**：${safeCore.topic}`,
-      `- **生成时间**：${safeCore.generated_at}`,
+      `- **会谈主题**：${safeMeta.topic}`,
+      `- **生成时间**：${safeMeta.generated_at}`,
       '- **状态说明**：原草稿未通过安全/隐私护栏二次校验，已按 fail-closed 策略暂扣原文内容，请受访者回到节点抽屉核对改写后再重新生成或分享。',
       '',
       '---',
-      `_${safeCore.disclaimer}_`,
+      `_${safeMeta.disclaimer}_`,
     ].join('\n');
     const safeCheck = checkBriefGuardrails(safeMarkdown);
     if (finalPiiReviewRequired) {
       preSessionBrief = {
-        ...safeCore,
+        ...safeMeta,
         delivery_status: 'needs_pii_review',
         pii_review_required: true,
         unresolved_pii_count: heuristicHitCount,
         guardrail_passed: safeCheck.passed,
         guardrail_violations: guardrail.violations,
         review_preview_markdown: safeMarkdown,
+        review_preview_body: emptyBody,
       };
     } else {
       preSessionBrief = {
-        ...safeCore,
+        ...safeMeta,
+        ...emptyBody,
         delivery_status: 'deliverable',
         pii_review_required: false,
         guardrail_passed: safeCheck.passed,
@@ -306,17 +315,19 @@ export function compileDeliverables(
     }
   } else if (finalPiiReviewRequired) {
     preSessionBrief = {
-      ...briefCore,
+      ...briefMeta,
       delivery_status: 'needs_pii_review',
       pii_review_required: true,
       unresolved_pii_count: heuristicHitCount,
       guardrail_passed: true,
       guardrail_violations: [],
       review_preview_markdown: markdown,
+      review_preview_body: briefBody,
     };
   } else {
     preSessionBrief = {
-      ...briefCore,
+      ...briefMeta,
+      ...briefBody,
       delivery_status: 'deliverable',
       pii_review_required: false,
       guardrail_passed: true,
@@ -356,25 +367,26 @@ export function approveBriefAfterPIIReview(
   }
   const {
     review_preview_markdown,
+    review_preview_body,
     unresolved_pii_count,
     delivery_status: _s,
     pii_review_required: _p,
-    ...base
+    ...meta
   } = brief;
 
-  const buildSafeDelivered = (reason: string, violations = base.guardrail_violations): DeliverablePreSessionBrief => {
+  const buildSafeDelivered = (reason: string, violations = meta.guardrail_violations): DeliverablePreSessionBrief => {
     const safeMarkdown = [
       '# 会前 23 小时意图冰山简报（安全降级模板）',
       '',
       '- **会谈主题**：会前沟通准备',
-      `- **生成时间**：${base.generated_at}`,
+      `- **生成时间**：${meta.generated_at}`,
       `- **状态说明**：${reason}`,
       '',
       '---',
-      `_${base.disclaimer}_`,
+      `_${meta.disclaimer}_`,
     ].join('\n');
     return {
-      ...base,
+      ...meta,
       topic: '会前沟通准备',
       low_confidence_warning: true,
       core_demands: [],
@@ -421,8 +433,9 @@ export function approveBriefAfterPIIReview(
     );
   }
   return {
-    ...base,
-    pii_redactions: [...base.pii_redactions, ...redactionPass.redactions],
+    ...meta,
+    ...review_preview_body,
+    pii_redactions: [...meta.pii_redactions, ...redactionPass.redactions],
     delivery_status: 'deliverable',
     pii_review_required: false,
     guardrail_passed: true,

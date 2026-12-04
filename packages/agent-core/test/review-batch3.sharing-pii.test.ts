@@ -145,10 +145,15 @@ test('Batch3-R4796384679: Mode-split 3-tier PII — solo preserves ordinary name
 
   const delHeuristic = compileDeliverables(delState, 'converged');
   assert.equal(delHeuristic.pre_session_brief.guardrail_passed, true);
-  assert.equal(delHeuristic.pre_session_brief.core_demands.length, 1, 'Should locally mask, not reject whole brief');
   assert.equal(delHeuristic.pre_session_brief.delivery_status, 'needs_pii_review');
   assert.equal(delHeuristic.pre_session_brief.pii_review_required, true);
   assert.equal(delHeuristic.pre_session_brief.markdown, undefined);
+  assert.equal(delHeuristic.pre_session_brief.core_demands, undefined);
+  assert.equal(
+    delHeuristic.pre_session_brief.review_preview_body.core_demands.length,
+    1,
+    'Should locally mask, not reject whole brief',
+  );
   assert.ok(!delHeuristic.pre_session_brief.review_preview_markdown.includes('张三'), 'Unlisted ordinary name 张三 must be masked');
   assert.ok(!delHeuristic.pre_session_brief.review_preview_markdown.includes('蓝海工作室'), 'Unlisted org 蓝海工作室 must be masked');
   assert.ok(delHeuristic.pre_session_brief.review_preview_markdown.includes('[某相关方]'));
@@ -172,7 +177,8 @@ test('Batch3-R4796384679: Mode-split 3-tier PII — solo preserves ordinary name
   assert.equal(delKnown.pre_session_brief.guardrail_passed, true);
   assert.ok(!delKnown.pre_session_brief.review_preview_markdown.includes('张三'));
   assert.ok(!delKnown.pre_session_brief.review_preview_markdown.includes('蓝海工作室'));
-  assert.equal(delKnown.pre_session_brief.core_demands.length, 1);
+  assert.equal(delKnown.pre_session_brief.core_demands, undefined);
+  assert.equal(delKnown.pre_session_brief.review_preview_body.core_demands.length, 1);
   assert.ok(
     delKnown.pre_session_brief.pii_redactions.every((r) => r.source === 'known_list'),
     'Known names and companies must be deterministically replaced via Tier 1 known_list',
