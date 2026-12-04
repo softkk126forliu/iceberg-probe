@@ -240,9 +240,23 @@ const PHONE_REGEX = /(?<!\d)(?:1[3-9]\d{9}|\+?\d{1,3}[-\s]?\d{3,4}[-\s]?\d{4,7})
 const EMAIL_REGEX = /[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}/g;
 const CN_ID_REGEX = /(?<!\d)[1-9]\d{5}(?:19|20)\d{2}(?:0[1-9]|1[0-2])(?:0[1-9]|[12]\d|3[01])\d{3}[\dXx](?!\d)/g;
 const COMPANY_REGEX =
-  /[一-龥A-Za-z0-9]{2,14}(?:科技有限公司|股份有限公司|有限责任公司|有限公司|集团公司|集团|咨询公司|银行|医院)/g;
+  /[一-龥A-Za-z0-9]{2,14}(?:科技有限公司|股份有限公司|有限责任公司|有限公司|集团公司|集团|咨询公司|工作室|事务所|研究院|研究所|实验室|大学|银行|医院)/g;
 const SURNAME_WITH_TITLE_REGEX =
   /[赵钱孙李周吴郑王冯陈褚卫蒋沈韩杨朱秦尤许何吕施张孔曹严华金魏陶姜][一-龥]{0,2}(?:总|经理|主管|总监|老师|先生|女士|部长|主任)/g;
+const CONTEXT_ORDINARY_NAME_REGEX =
+  /(和|与|跟|向|找|被|让|由|给|叫|名叫|同事|领导|老板|合伙人|客户|搭档|对接人)\s*([赵钱孙李周吴郑王冯陈褚卫蒋沈韩杨朱秦尤许何吕施张孔曹严华金魏陶姜黄刘林徐郭马罗梁宋谢唐邓彭萧蔡潘田董袁于余叶杜苏魏程吕丁沈任姚卢傅钟崔谭廖范汪陆金石戴贾韦夏邱方侯邹熊孟秦白江阎薛尹段雷黎史龙陶贺顾毛郝龚邵万钱严赖武莫孔][一-龥]{1,2})/g;
+const STANDALONE_PLACEHOLDER_NAME_REGEX = /(?:张三|李四|王五|赵六|陈七|周八)/g;
+
+const NON_NAME_STOPWORDS = new Set<string>([
+  '上周', '下周', '本周', '周一', '周二', '周三', '周四', '周五', '周六', '周日', '周末', '周报', '周期',
+  '长期', '长远', '成长', '张望', '紧张', '主张', '张力', '高度', '高效', '高管', '高峰', '高级',
+  '方向', '方面', '方式', '方案', '方法', '明白', '明确', '明显', '明天', '目前', '目标',
+  '当然', '当下', '当前', '但是', '大家', '大厂', '团队', '同事', '领导', '老板', '上级',
+  '其实', '其他', '其中', '平衡', '平时', '公平', '公司', '公开', '沟通', '配合', '边界',
+  '时间', '实际', '实现', '压力', '委屈', '尊重', '底线', '需求', '排期', '确认', '取舍',
+  '逻辑', '过程', '结果', '项目', '任务', '标准', '评审', '晋升', '复盘', '决定', '决策',
+  '财务', '分工', '透明', '制度', '机制', '节奏', '交付', '书面', '拒绝', '加班', '下班',
+]);
 
 export interface RedactPIIOptions {
   known_names?: string[];
@@ -252,43 +266,59 @@ export interface RedactPIIOptions {
 export function redactPII(
   text: string,
   options: RedactPIIOptions = {},
-): { redacted_text: string; redactions: PIIRedaction[] } {
+): { redacted_text: string; redactions: PIIRedaction[]; heuristic_hit_count: number } {
   let out = text;
   const redactions: PIIRedaction[] = [];
+  let heuristicHitCount = 0;
 
   const applyReplace = (
     regex: RegExp,
     type: PIIRedaction['type'],
     placeholder: string,
+    source: 'known_list' | 'heuristic',
   ) => {
     out = out.replace(regex, () => {
-      redactions.push({ type, placeholder });
+      redactions.push({ type, placeholder, source });
+      if (source === 'heuristic') heuristicHitCount += 1;
       return placeholder;
     });
   };
 
-  applyReplace(CN_ID_REGEX, 'id_number', '[已脱敏证件号]');
-  applyReplace(EMAIL_REGEX, 'email', '[已脱敏邮箱]');
-  applyReplace(PHONE_REGEX, 'phone', '[已脱敏联系方式]');
-  applyReplace(COMPANY_REGEX, 'company_name', '[某机构]');
-  applyReplace(SURNAME_WITH_TITLE_REGEX, 'person_name', '[某相关方]');
+  // Tier 1: Deterministic structured PII & explicit known_names / known_companies
+  applyReplace(CN_ID_REGEX, 'id_number', '[已脱敏证件号]', 'known_list');
+  applyReplace(EMAIL_REGEX, 'email', '[已脱敏邮箱]', 'known_list');
+  applyReplace(PHONE_REGEX, 'phone', '[已脱敏联系方式]', 'known_list');
 
-  for (const name of options.known_names ?? []) {
-    const trimmed = name.trim();
-    if (trimmed.length >= 2) {
-      const escaped = trimmed.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-      applyReplace(new RegExp(escaped, 'g'), 'person_name', '[某相关方]');
-    }
-  }
   for (const company of options.known_companies ?? []) {
     const trimmed = company.trim();
     if (trimmed.length >= 2) {
       const escaped = trimmed.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-      applyReplace(new RegExp(escaped, 'g'), 'company_name', '[某机构]');
+      applyReplace(new RegExp(escaped, 'g'), 'company_name', '[某机构]', 'known_list');
+    }
+  }
+  for (const name of options.known_names ?? []) {
+    const trimmed = name.trim();
+    if (trimmed.length >= 2) {
+      const escaped = trimmed.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+      applyReplace(new RegExp(escaped, 'g'), 'person_name', '[某相关方]', 'known_list');
     }
   }
 
-  return { redacted_text: out, redactions };
+  // Tier 2: Heuristic localized masking for unlisted companies & ordinary/titled names
+  applyReplace(COMPANY_REGEX, 'company_name', '[某机构]', 'heuristic');
+  applyReplace(SURNAME_WITH_TITLE_REGEX, 'person_name', '[某相关方]', 'heuristic');
+  applyReplace(STANDALONE_PLACEHOLDER_NAME_REGEX, 'person_name', '[某相关方]', 'heuristic');
+
+  out = out.replace(CONTEXT_ORDINARY_NAME_REGEX, (fullMatch, cue: string, candidate: string) => {
+    if (NON_NAME_STOPWORDS.has(candidate)) {
+      return fullMatch;
+    }
+    redactions.push({ type: 'person_name', placeholder: '[某相关方]', source: 'heuristic' });
+    heuristicHitCount += 1;
+    return `${cue}[某相关方]`;
+  });
+
+  return { redacted_text: out, redactions, heuristic_hit_count: heuristicHitCount };
 }
 
 /**

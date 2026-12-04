@@ -89,6 +89,8 @@ export interface TurnDiagnosis {
   extracted_candidates: ExtractedCandidate[];
   user_exact_words: string[];
   contradiction: ContradictionSignal | null;
+  /** Specific draft node ID confirmed by user on confirm_paraphrase (prevents bulk approval). */
+  confirmed_node_id?: string | null;
   /** True when sensor fell back due to invalid JSON / timeout (R21). */
   degraded?: boolean;
 }
@@ -356,6 +358,7 @@ export interface SelfInsightCard {
 export interface PIIRedaction {
   type: 'phone' | 'email' | 'id_number' | 'person_name' | 'company_name';
   placeholder: string;
+  source?: 'known_list' | 'heuristic';
 }
 
 export interface PreSessionBrief {
@@ -375,6 +378,8 @@ export interface PreSessionBrief {
   /** Only populated with neutral tips when explicitly approved by respondent (R10). */
   communication_notes: string[];
   pii_redactions: PIIRedaction[];
+  /** True in delegated mode when known_names/known_companies is missing or heuristic PII masking fired. */
+  pii_review_required?: boolean;
   guardrail_passed: boolean;
   guardrail_violations: GuardrailViolation[];
   markdown: string;
@@ -622,6 +627,11 @@ export function validateTurnDiagnosis(raw: unknown): { ok: true; value: TurnDiag
     };
   }
 
+  const confirmedNodeId =
+    typeof raw.confirmed_node_id === 'string' && raw.confirmed_node_id.trim().length > 0
+      ? raw.confirmed_node_id.trim()
+      : null;
+
   return {
     ok: true,
     value: {
@@ -641,6 +651,7 @@ export function validateTurnDiagnosis(raw: unknown): { ok: true; value: TurnDiag
       extracted_candidates: candidates,
       user_exact_words: exactWords,
       contradiction,
+      confirmed_node_id: confirmedNodeId,
     },
   };
 }

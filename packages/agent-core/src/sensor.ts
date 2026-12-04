@@ -59,7 +59,8 @@ const SENSOR_SYSTEM_PROMPT = [
   '  "llm_depth_hint": 1|2|3|4|5|6,',
   '  "meta_event": "normal"|"off_topic"|"counter_question"|"request_advice"|"confirm_paraphrase"|"deny_paraphrase"|"node_edited"|"session_resume",',
   '  "extracted_candidates": [{ "kind": "surface_A"|"defense_shell"|"assumption"|"tension"|"core_B", "label": string, "user_quote": string, "confidence": 0..100 }],',
-  '  "user_exact_words": string[]',
+  '  "user_exact_words": string[],',
+  '  "confirmed_node_id": string | null',
   '}',
 ].join('\n');
 

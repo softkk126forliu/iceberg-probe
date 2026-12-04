@@ -539,26 +539,29 @@ export function applyDiagnosisToState(
     next.graph = res.graph;
   }
 
-  // If user explicitly confirmed a paraphrase and there is a draft core_B, promote it.
-  if (diagnosis.meta_event === 'confirm_paraphrase') {
-    for (const node of next.graph.nodes) {
-      if (node.status === 'draft' && (node.type === 'core_B' || node.type === 'assumption')) {
-        node.status = 'confirmed';
-        node.source = node.source === 'user_edit' ? 'user_edit' : 'history_judgment';
-        node.share_approved = true;
-        node.version += 1;
-        node.updated_at = nowIso;
-        node.history.push({
-          version: node.version,
-          label: node.label,
-          confidence: node.confidence,
-          status: 'confirmed',
-          source: node.source,
-          updated_at: nowIso,
-          note: 'confirmed_via_paraphrase',
-        });
-        next.graph.version += 1;
-      }
+  // Promote ONLY the specifically confirmed node; never auto-approve sharing across drafts.
+  if (diagnosis.meta_event === 'confirm_paraphrase' && diagnosis.confirmed_node_id) {
+    const targetNode = next.graph.nodes.find(
+      (n) =>
+        n.id === diagnosis.confirmed_node_id &&
+        n.status === 'draft' &&
+        (n.type === 'core_B' || n.type === 'assumption'),
+    );
+    if (targetNode) {
+      targetNode.status = 'confirmed';
+      targetNode.source = targetNode.source === 'user_edit' ? 'user_edit' : 'history_judgment';
+      targetNode.version += 1;
+      targetNode.updated_at = nowIso;
+      targetNode.history.push({
+        version: targetNode.version,
+        label: targetNode.label,
+        confidence: targetNode.confidence,
+        status: 'confirmed',
+        source: targetNode.source,
+        updated_at: nowIso,
+        note: 'confirmed_via_paraphrase',
+      });
+      next.graph.version += 1;
     }
   }
 

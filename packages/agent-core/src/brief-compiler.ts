@@ -148,24 +148,45 @@ export function compileDeliverables(
 
   const active = state.graph.nodes.filter((n) => n.status !== 'rejected');
   const allRedactions: PIIRedaction[] = [];
+  let heuristicHitCount = 0;
+  const isDelegated = state.flow_mode === 'delegated';
 
   const redactAndSanitize = (raw: string): string => {
+    // Mode split: solo mode preserves personal names/companies; PII boundary applies in delegated mode only.
+    if (!isDelegated) {
+      return sanitizeBriefText(raw);
+    }
     const r = redactPII(raw, options);
     allRedactions.push(...r.redactions);
+    heuristicHitCount += r.heuristic_hit_count;
     return sanitizeBriefText(r.redacted_text);
   };
 
-  // Delegated mode strictly requires explicit share_approved === true on every shared node.
-  // Solo mode includes confirmed/edited share_approved nodes; when unconverged, falls back to tentative drafts (marked low-confidence).
+  const hasApprovedCoreInSolo =
+    !isDelegated &&
+    active.some((n) => n.type === 'core_B' && n.share_approved === true);
+  const allowSoloUnconvergedDraftFallback =
+    !isDelegated &&
+    convergenceStatus === 'unconverged_budget_exhausted' &&
+    !hasApprovedCoreInSolo;
+
+  // Honor explicit share_approved in both modes; only include untouched drafts in narrow solo unconverged fallback.
   const isShareable = (node: IcebergNode): boolean => {
     if (node.type === 'defense_shell') {
       // R10: Defense/personality labels are hidden by default in BOTH modes unless explicitly approved.
       return node.share_approved === true;
     }
-    if (state.flow_mode === 'delegated') {
-      return node.share_approved === true;
+    if (node.share_approved === true) {
+      return true;
     }
-    return node.share_approved === true || node.status !== 'rejected';
+    if (
+      allowSoloUnconvergedDraftFallback &&
+      node.status === 'draft' &&
+      node.source !== 'user_edit'
+    ) {
+      return true;
+    }
+    return false;
   };
 
   const approvedCoreNodes = active.filter((n) => n.type === 'core_B' && isShareable(n));
@@ -198,6 +219,10 @@ export function compileDeliverables(
 
   const redactedTopic = redactAndSanitize(state.topic);
 
+  const hasKnownList =
+    (options.known_names?.length ?? 0) > 0 || (options.known_companies?.length ?? 0) > 0;
+  const piiReviewRequired = isDelegated && (!hasKnownList || heuristicHitCount > 0);
+
   const briefCore = {
     session_id: state.session_id,
     topic: redactedTopic,
@@ -209,6 +234,7 @@ export function compileDeliverables(
     unresolved_tensions: unresolvedTensions,
     communication_notes: communicationNotes,
     pii_redactions: allRedactions,
+    pii_review_required: piiReviewRequired,
     disclaimer: NON_MEDICAL_DISCLAIMER,
   };
 
@@ -217,9 +243,15 @@ export function compileDeliverables(
   // R6: Mandatory brief guardrail check (sanitize + re-check; fail closed to safe deterministic brief)
   let guardrail = checkBriefGuardrails(markdown);
   if (!guardrail.passed) {
-    const secondPass = redactPII(sanitizeBriefText(markdown), options);
-    allRedactions.push(...secondPass.redactions);
-    markdown = secondPass.redacted_text;
+    const sanitized = sanitizeBriefText(markdown);
+    if (isDelegated) {
+      const secondPass = redactPII(sanitized, options);
+      allRedactions.push(...secondPass.redactions);
+      heuristicHitCount += secondPass.heuristic_hit_count;
+      markdown = secondPass.redacted_text;
+    } else {
+      markdown = sanitized;
+    }
     guardrail = checkBriefGuardrails(markdown);
   }
 

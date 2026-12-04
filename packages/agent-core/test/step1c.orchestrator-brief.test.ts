@@ -106,7 +106,15 @@ test('E2E Acceptance #1, #2, #3, #5 + PII/R10 + Longitudinal Memory: Full 6-turn
   assert.equal(t5.route?.matched_rule, 'R4_CONSECUTIVE_QUESTIONS_CAP');
   assert.equal(t5.output?.question, null);
   assert.equal(state.consecutive_questions, 0);
-  assert.equal(state.derived_depth, 6); // confirm_paraphrase promoted core_B!
+  assert.equal(state.derived_depth, 6); // confirm_paraphrase promoted targeted core_B!
+
+  // Respondent explicitly approves core_B for sharing in delegated brief (per-node approval)
+  const coreNode = state.graph.nodes.find((n) => n.type === 'core_B')!;
+  state = handleUserNodeEdit(state, {
+    action: 'toggle_share',
+    node_id: coreNode.id,
+    share_approved: true,
+  }).state;
 
   // Turn 6: core_B confirmed + 2nd consecutive conflict-free turn -> CONVERGE_BRIEF
   const t6 = await runTurn(state, '完全对，这就是我想在会谈里说清楚的事', {

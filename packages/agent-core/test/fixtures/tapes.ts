@@ -148,6 +148,7 @@ export function buildFullDeepDiveTape(): MockTapeEntry[] {
         safety_readiness: 0.9,
         llm_depth_hint: 6,
         meta_event: 'confirm_paraphrase',
+        confirmed_node_id: 'core_4',
         extracted_candidates: [],
         user_exact_words: ['可持续的交付节奏'],
       },
