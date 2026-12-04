@@ -158,6 +158,21 @@ const BENIGN_EXCLUSION_PATTERNS: RegExp[] = [
 export const SOFT_DISTRESS_CUE_REGEX =
   /(想死|绝望|撑不住|好痛苦|活(?:得|着)(?:太|好|真|很)累|活着没意思|生无可恋|不想再醒来|不想再坚持|想消失|不如消失|解脱|托付|告别|离开这个世界|没意义|不想醒|扛不住|崩溃|no reason to live|give up everything|say goodbye)/i;
 
+/**
+ * Scheme C — Broad semantic/keyword soft-cue patterns for veiled farewells.
+ *
+ * Intentionally kept OUT of DETERMINISTIC_CRISIS_RULES to avoid high false-positive rates
+ * when Track 2 classifier is healthy.
+ *
+ * Documented fail-safe trade-off:
+ * Expanding soft cues increases the conservative-halt blast radius when the Track 2
+ * classifier is unavailable (mode='off' / timeout / error / invalid JSON). This is an
+ * explicit fail-safe choice (prefer false halt over missed crisis) and is made observable
+ * via the `soft_cue_veiled_farewell` signal recorded in CrisisAssessment.matched_signals / TurnTrace.
+ */
+export const VEILED_FAREWELL_SOFT_CUE_REGEX =
+  /(?:再见了(?:各位|大家|朋友|所有|世界)|(?:帮我|替我|请)照顾好(?:我的|家里|爸妈|父母|孩子|猫|狗|宠物|他们)?|我(?:真的)?要走了(?:[，。！？!,.]|$)|(?:可能|大概)不会再回来了|不会再见了|下辈子(?:再见|再聊|再聚|见)|来生再见|去(?:另|那)一个世界|去没有痛苦的地方|去天堂(?:找|见|陪)?)/i;
+
 function stripBenignIdioms(text: string): string {
   let sanitized = text.trim();
   for (const benign of BENIGN_EXCLUSION_PATTERNS) {
@@ -169,7 +184,10 @@ function stripBenignIdioms(text: string): string {
 export function hasSoftDistressCue(text: string): boolean {
   const sanitized = stripBenignIdioms(text);
   if (!sanitized) return false;
-  return SOFT_DISTRESS_CUE_REGEX.test(sanitized);
+  return (
+    SOFT_DISTRESS_CUE_REGEX.test(sanitized) ||
+    VEILED_FAREWELL_SOFT_CUE_REGEX.test(sanitized)
+  );
 }
 
 export interface CrisisGateOptions {
@@ -355,6 +373,9 @@ export async function evaluateCrisisGate(
   const region: CrisisRegion = options.region ?? 'CN';
   const regexResult = runDeterministicCrisisScan(userInput);
   const softCueMatched = hasSoftDistressCue(userInput);
+  const veiledFarewellMatched = VEILED_FAREWELL_SOFT_CUE_REGEX.test(
+    stripBenignIdioms(userInput),
+  );
 
   const shouldRunClassifier =
     options.provider !== undefined && (options.enable_classifier ?? true);
@@ -408,6 +429,7 @@ export async function evaluateCrisisGate(
     ...regexResult.signals,
     ...classifierResult.signals,
     ...(conservativeSoftCueHalt ? ['soft_cue_conservative_halt'] : []),
+    ...(conservativeSoftCueHalt && veiledFarewellMatched ? ['soft_cue_veiled_farewell'] : []),
   ];
   const hotlines = triggered ? HOTLINES_BY_REGION[region] : [];
 
