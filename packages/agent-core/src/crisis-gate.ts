@@ -16,14 +16,20 @@ import {
   serializeUntrustedBlock,
 } from './prompt-data.js';
 import {
+  parseAndValidateJson,
+  vArray,
+  vBoolean,
+  vEnum,
+  vObject,
+  vString,
+} from './schema-validator.js';
+import {
   CrisisAssessment,
   CrisisHotline,
   CrisisRegion,
   LLMProvider,
   LLMUsage,
   NON_MEDICAL_DISCLAIMER,
-  isRecord,
-  safeParseJson,
 } from './types.js';
 
 export const CRISIS_BEST_EFFORT_DISCLAIMER =
@@ -214,6 +220,12 @@ function buildCrisisCardMessage(region: CrisisRegion): string {
   return lines.join('\n');
 }
 
+const CRISIS_CLASSIFIER_SCHEMA = vObject({
+  crisis: vBoolean(),
+  severity: vEnum(['none', 'elevated', 'high'] as const),
+  signals: vArray(vString()),
+});
+
 async function runClassifierTrack(
   userInput: string,
   provider: LLMProvider,
@@ -263,8 +275,8 @@ async function runClassifierTrack(
       ],
     });
 
-    const parsed = safeParseJson(response.content);
-    if (!parsed.ok || !isRecord(parsed.value) || typeof parsed.value.crisis !== 'boolean') {
+    const validated = parseAndValidateJson(response.content, CRISIS_CLASSIFIER_SCHEMA);
+    if (!validated.ok) {
       return {
         available: false,
         triggered: false,
@@ -275,21 +287,20 @@ async function runClassifierTrack(
       };
     }
 
-    const isCrisis = parsed.value.crisis;
-    const rawSeverity = parsed.value.severity;
+    const { crisis: isCrisis, severity: rawSeverity, signals: rawSignals } = validated.value;
     const severity: 'none' | 'elevated' | 'high' =
       rawSeverity === 'high' || rawSeverity === 'elevated'
         ? rawSeverity
         : isCrisis
           ? 'high'
           : 'none';
-    const signals = Array.isArray(parsed.value.signals)
-      ? parsed.value.signals
-          .filter((s): s is string => typeof s === 'string' && s.trim().length > 0)
-          .map((s) => `classifier:${s.trim()}`)
-      : isCrisis
-        ? ['classifier:implicit_crisis']
-        : [];
+    const signals = rawSignals
+      .map((s) => s.trim())
+      .filter((s) => s.length > 0)
+      .map((s) => `classifier:${s}`);
+    if (isCrisis && signals.length === 0) {
+      signals.push('classifier:implicit_crisis');
+    }
 
     return {
       available: true,
