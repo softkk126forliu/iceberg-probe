@@ -281,14 +281,25 @@ export function compileDeliverables(
       `_${safeCore.disclaimer}_`,
     ].join('\n');
     const safeCheck = checkBriefGuardrails(safeMarkdown);
-    preSessionBrief = {
-      ...safeCore,
-      delivery_status: 'deliverable',
-      pii_review_required: false,
-      guardrail_passed: safeCheck.passed,
-      guardrail_violations: guardrail.violations,
-      markdown: safeMarkdown,
-    };
+    if (finalPiiReviewRequired) {
+      preSessionBrief = {
+        ...safeCore,
+        delivery_status: 'needs_pii_review',
+        pii_review_required: true,
+        guardrail_passed: safeCheck.passed,
+        guardrail_violations: guardrail.violations,
+        review_preview_markdown: safeMarkdown,
+      };
+    } else {
+      preSessionBrief = {
+        ...safeCore,
+        delivery_status: 'deliverable',
+        pii_review_required: false,
+        guardrail_passed: safeCheck.passed,
+        guardrail_violations: guardrail.violations,
+        markdown: safeMarkdown,
+      };
+    }
   } else if (finalPiiReviewRequired) {
     preSessionBrief = {
       ...briefCore,

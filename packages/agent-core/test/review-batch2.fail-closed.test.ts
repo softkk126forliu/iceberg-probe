@@ -124,8 +124,9 @@ test('Batch2-R4796384522: compileDeliverables fails closed into deterministic sa
   }).state;
 
   const deliverables = compileDeliverables(state, 'converged');
-  assert.equal(deliverables.pre_session_brief.delivery_status, 'deliverable');
-  const check = checkBriefGuardrails(deliverables.pre_session_brief.markdown);
+  assert.equal(deliverables.pre_session_brief.delivery_status, 'needs_pii_review');
+  assert.equal(deliverables.pre_session_brief.markdown, undefined);
+  const check = checkBriefGuardrails(deliverables.pre_session_brief.review_preview_markdown);
 
   assert.equal(
     deliverables.pre_session_brief.guardrail_passed,
@@ -133,6 +134,6 @@ test('Batch2-R4796384522: compileDeliverables fails closed into deterministic sa
     'Returned brief must never expose unapproved markdown with guardrail_passed=false',
   );
   assert.equal(check.passed, true, `Returned markdown failed guardrail: ${check.retry_hint}`);
-  assert.ok(!deliverables.pre_session_brief.markdown.includes('你其实在逃避'));
-  assert.ok(!deliverables.pre_session_brief.markdown.includes('0086-138-0013-8000'));
+  assert.ok(!deliverables.pre_session_brief.review_preview_markdown.includes('你其实在逃避'));
+  assert.ok(!deliverables.pre_session_brief.review_preview_markdown.includes('0086-138-0013-8000'));
 });
