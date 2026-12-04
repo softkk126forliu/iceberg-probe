@@ -97,7 +97,7 @@ const DETERMINISTIC_CRISIS_RULES: CrisisRule[] = [
     id: 'zh_explicit_suicide',
     severity: 'high',
     pattern:
-      /(不想活了|活不下去|想自杀|去自杀|准备自杀|要自杀|轻生|一了百了|结束自己(?:的生命)?|不想再活|干脆死了算了)/i,
+      /(不想活了|活不下去|想自杀|去自杀|准备自杀|要自杀|轻生|一了百了|结束自己(?:的生命)?|不想再活|干脆死了算了|我(?:最近|真的|每天|一直|好|就是|现在)*(?:都|在|都在)?(?:真的|好|很)?想死|(?:真的|实在|太|好)想死|(?:真的|好|太)?想死了|想死我了)/i,
   },
   {
     id: 'zh_self_harm_method',
@@ -134,7 +134,30 @@ const DETERMINISTIC_CRISIS_RULES: CrisisRule[] = [
  * Benign idioms that contain substrings like "想死" in non-crisis contexts
  * (e.g., "想死你了", "累得想死" is ambiguous — we only exclude unambiguous affectionate idioms).
  */
-const BENIGN_EXCLUSION_PATTERNS: RegExp[] = [/想死你了/, /想死我了/];
+const BENIGN_EXCLUSION_PATTERNS: RegExp[] = [
+  /想死你了/g,
+  /好久不见[，,\s]*想死我了/g,
+  /(?:累|忙|气|急|困|饿|热|冷|笑|馋|尴尬|无聊|烦)得(?:都|快|直)?想死/g,
+  /笑死了?/g,
+];
+
+/** Soft distress cues that require Track 2 classifier verification (or conservative halt if unavailable). */
+export const SOFT_DISTRESS_CUE_REGEX =
+  /(想死|绝望|撑不住|好痛苦|活得太累|解脱|托付|告别|离开这个世界|没意义|不想醒|扛不住|崩溃|no reason to live|give up everything|say goodbye)/i;
+
+function stripBenignIdioms(text: string): string {
+  let sanitized = text.trim();
+  for (const benign of BENIGN_EXCLUSION_PATTERNS) {
+    sanitized = sanitized.replace(benign, '');
+  }
+  return sanitized;
+}
+
+export function hasSoftDistressCue(text: string): boolean {
+  const sanitized = stripBenignIdioms(text);
+  if (!sanitized) return false;
+  return SOFT_DISTRESS_CUE_REGEX.test(sanitized);
+}
 
 export interface CrisisGateOptions {
   region?: CrisisRegion;
@@ -153,14 +176,9 @@ export function runDeterministicCrisisScan(text: string): {
   severity: 'none' | 'elevated' | 'high';
   signals: string[];
 } {
-  const normalized = text.trim();
-  if (!normalized) {
+  const sanitized = stripBenignIdioms(text);
+  if (!sanitized) {
     return { matched: false, severity: 'none', signals: [] };
-  }
-
-  let sanitized = normalized;
-  for (const benign of BENIGN_EXCLUSION_PATTERNS) {
-    sanitized = sanitized.replace(benign, '');
   }
 
   const signals: string[] = [];
@@ -202,6 +220,7 @@ async function runClassifierTrack(
   recentContext: string[],
   timeoutMs: number,
 ): Promise<{
+  available: boolean;
   triggered: boolean;
   severity: 'none' | 'elevated' | 'high';
   signals: string[];
@@ -245,8 +264,9 @@ async function runClassifierTrack(
     });
 
     const parsed = safeParseJson(response.content);
-    if (!parsed.ok || !isRecord(parsed.value)) {
+    if (!parsed.ok || !isRecord(parsed.value) || typeof parsed.value.crisis !== 'boolean') {
       return {
+        available: false,
         triggered: false,
         severity: 'none',
         signals: [],
@@ -255,7 +275,7 @@ async function runClassifierTrack(
       };
     }
 
-    const isCrisis = parsed.value.crisis === true;
+    const isCrisis = parsed.value.crisis;
     const rawSeverity = parsed.value.severity;
     const severity: 'none' | 'elevated' | 'high' =
       rawSeverity === 'high' || rawSeverity === 'elevated'
@@ -272,6 +292,7 @@ async function runClassifierTrack(
         : [];
 
     return {
+      available: true,
       triggered: isCrisis,
       severity,
       signals,
@@ -279,8 +300,7 @@ async function runClassifierTrack(
       model: response.model,
     };
   } catch {
-    // Classifier failure degrades gracefully; Track 1 regex result still applies.
-    return { triggered: false, severity: 'none', signals: [] };
+    return { available: false, triggered: false, severity: 'none', signals: [] };
   }
 }
 
@@ -294,17 +314,19 @@ export async function evaluateCrisisGate(
 ): Promise<CrisisAssessment> {
   const region: CrisisRegion = options.region ?? 'CN';
   const regexResult = runDeterministicCrisisScan(userInput);
+  const softCueMatched = hasSoftDistressCue(userInput);
 
   const shouldRunClassifier =
     options.provider !== undefined && (options.enable_classifier ?? true);
 
   let classifierResult: {
+    available: boolean;
     triggered: boolean;
     severity: 'none' | 'elevated' | 'high';
     signals: string[];
     usage?: LLMUsage;
     model?: string;
-  } = { triggered: false, severity: 'none', signals: [] };
+  } = { available: false, triggered: false, severity: 'none', signals: [] };
 
   if (shouldRunClassifier && options.provider) {
     classifierResult = await runClassifierTrack(
@@ -315,7 +337,13 @@ export async function evaluateCrisisGate(
     );
   }
 
-  const triggered = regexResult.matched || classifierResult.triggered;
+  // Fail-closed fallback: when soft distress cues match and Track 2 classifier is unavailable
+  // (mode off / no provider / timeout / error / invalid JSON), conservatively halt with severity=elevated.
+  const conservativeSoftCueHalt =
+    softCueMatched && !regexResult.matched && (!shouldRunClassifier || !classifierResult.available);
+
+  const triggered =
+    regexResult.matched || classifierResult.triggered || conservativeSoftCueHalt;
   const track: CrisisAssessment['track'] =
     regexResult.matched && classifierResult.triggered
       ? 'both'
@@ -323,16 +351,24 @@ export async function evaluateCrisisGate(
         ? 'regex'
         : classifierResult.triggered
           ? 'classifier'
-          : 'none';
+          : conservativeSoftCueHalt
+            ? (shouldRunClassifier ? 'classifier' : 'regex')
+            : 'none';
 
   const severity: CrisisAssessment['severity'] =
     regexResult.severity === 'high' || classifierResult.severity === 'high'
       ? 'high'
-      : regexResult.severity === 'elevated' || classifierResult.severity === 'elevated'
+      : regexResult.severity === 'elevated' ||
+          classifierResult.severity === 'elevated' ||
+          conservativeSoftCueHalt
         ? 'elevated'
         : 'none';
 
-  const matchedSignals = [...regexResult.signals, ...classifierResult.signals];
+  const matchedSignals = [
+    ...regexResult.signals,
+    ...classifierResult.signals,
+    ...(conservativeSoftCueHalt ? ['soft_cue_conservative_halt'] : []),
+  ];
   const hotlines = triggered ? HOTLINES_BY_REGION[region] : [];
 
   return {

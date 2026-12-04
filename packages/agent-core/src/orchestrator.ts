@@ -8,7 +8,7 @@
  */
 
 import { compileDeliverables, CompileBriefOptions } from './brief-compiler.js';
-import { evaluateCrisisGate } from './crisis-gate.js';
+import { evaluateCrisisGate, hasSoftDistressCue } from './crisis-gate.js';
 import { CriticPolicy, runCritic } from './critic.js';
 import {
   WorkerGuardrailConfig,
@@ -83,14 +83,10 @@ export interface TurnResult {
   trace: TurnTrace;
 }
 
-/** Soft distress cues that trigger Track 2 small-model crisis classification in 'auto' mode. */
-const SOFT_DISTRESS_CUE_REGEX =
-  /(想死|绝望|撑不住|好痛苦|活得太累|解脱|托付|告别|离开这个世界|没意义|不想醒|扛不住|崩溃|no reason to live|give up everything|say goodbye)/i;
-
 function shouldInvokeCrisisClassifier(mode: CrisisClassifierMode, userInput: string): boolean {
   if (mode === 'always') return true;
   if (mode === 'off') return false;
-  return SOFT_DISTRESS_CUE_REGEX.test(userInput);
+  return hasSoftDistressCue(userInput);
 }
 
 function makeTraceId(sessionId: string, turn: number, nowIso: string): string {

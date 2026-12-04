@@ -16,13 +16,9 @@ test('Batch6-R4796385015: Track 1 regex does NOT false-trigger on idioms like �
   assert.equal(explicit.matched, true);
 });
 
-test('Batch6-R4796385015: Utterances containing 想死 escalate to fast_judge_model classifier in auto mode', async () => {
-  // Case A: Idiom "累得想死" -> classifier returns crisis=false -> conversation continues normally
+test('Batch6-R4796385015: Benign idioms pass while soft distress cues escalate to fast_judge_model classifier in auto mode', async () => {
+  // Case A: Idiom "累得想死" -> excluded as benign idiom, conversation continues normally
   const benignProvider = new MockLLMProvider([
-    {
-      operation: 'crisis_classifier',
-      response: { crisis: false, severity: 'none', signals: [] },
-    },
     {
       operation: 'sensor',
       response: {
@@ -56,9 +52,8 @@ test('Batch6-R4796385015: Utterances containing 想死 escalate to fast_judge_mo
   });
   assert.equal(r1.crisis.triggered, false);
   assert.equal(r1.state.crisis_halted, false);
-  assert.equal(benignProvider.recorded_calls[0]?.operation, 'crisis_classifier');
 
-  // Case B: Genuine crisis with 想死 -> classifier returns crisis=true -> immediate halt
+  // Case B: Soft distress cue escalates to fast_judge_model classifier -> immediate halt
   const crisisProvider = new MockLLMProvider([
     {
       operation: 'crisis_classifier',
@@ -66,7 +61,7 @@ test('Batch6-R4796385015: Utterances containing 想死 escalate to fast_judge_mo
     },
   ]);
   const s2 = createSessionState({ session_id: 'b6-crisis', topic: '沟通准备' });
-  const r2 = await runTurn(s2, '我最近每天都在想死，觉得彻底看不到希望了', {
+  const r2 = await runTurn(s2, '最近彻底撑不住了，感觉生活已经完全没意义', {
     provider: crisisProvider,
     crisis_classifier_mode: 'auto',
   });
