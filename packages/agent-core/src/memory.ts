@@ -68,7 +68,10 @@ export class InMemoryMemoryStore implements MemoryStore {
       ]);
 
       const matchesNodeFact = (f: MemoryFact): boolean =>
-        f.id === factId || (f.kind === node.type && knownLabels.has(f.label));
+        f.id === factId ||
+        (f.source_session_id === sessionId &&
+          f.kind === node.type &&
+          knownLabels.has(f.label));
 
       // Tombstone/delete strictly by stable factId so rejecting a node in this session
       // never deletes same-labeled confirmed facts from earlier sessions.
