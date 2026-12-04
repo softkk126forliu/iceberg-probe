@@ -145,6 +145,18 @@ export function routeTurn(
     };
   }
 
+  if (diagnosis.degraded === true) {
+    return {
+      node: 'MIRROR_PROBE',
+      allowed_questions: 0,
+      reason: '感知层降级（解析失败或超时），按 fail-closed 保守锁定 0 问镜像，避免在防御未明时追问',
+      matched_rule: 'R0_SENSOR_DEGRADED_SAFE_MIRROR',
+      miti_rq_ratio: mitiRatio,
+      fallback_used: true,
+      meta_guidance: metaGuidance,
+    };
+  }
+
   // --------------------------------------------------------------------------
   // Priority 1: DE_ARMOR (with hysteresis, confidence gate & exit condition — R3, R4)
   // --------------------------------------------------------------------------
