@@ -18,16 +18,22 @@ import {
   serializeUntrustedBlock,
 } from './prompt-data.js';
 import {
+  parseAndValidateJson,
+  vArray,
+  vBoolean,
+  vEnum,
+  vObject,
+  vOptional,
+  vString,
+} from './schema-validator.js';
+import {
   CriticIssue,
-  CriticIssueType,
   CriticResult,
   LLMProvider,
   RouteDecision,
   RouteNode,
   WorkerOutput,
-  isRecord,
   renderWorkerOutputText,
-  safeParseJson,
 } from './types.js';
 
 export interface CriticPolicy {
@@ -47,11 +53,16 @@ export const DEFAULT_CRITIC_POLICY: CriticPolicy = {
   timeout_ms: 8000,
 };
 
-const VALID_ISSUE_TYPES: ReadonlySet<string> = new Set<CriticIssueType>([
-  'sycophancy',
-  'barnum_effect',
-  'leading_words',
-]);
+const CRITIC_RESPONSE_SCHEMA = vObject({
+  passed: vBoolean(),
+  issues: vArray(
+    vObject({
+      type: vEnum(['sycophancy', 'barnum_effect', 'leading_words'] as const),
+      severity: vEnum(['low', 'high'] as const),
+      explanation: vOptional(vString()),
+    }),
+  ),
+});
 
 const CRITIC_SYSTEM_PROMPT = [
   'You are an independent, strict quality Critic for Iceberg Probe (fresh context, no shared generation history).',
@@ -132,41 +143,27 @@ export async function runCritic(
       ],
     });
 
-    const parsed = safeParseJson(res.content);
-    if (
-      !parsed.ok ||
-      !isRecord(parsed.value) ||
-      typeof parsed.value.passed !== 'boolean' ||
-      !Array.isArray(parsed.value.issues)
-    ) {
+    const validated = parseAndValidateJson(res.content, CRITIC_RESPONSE_SCHEMA);
+    if (!validated.ok) {
       return {
         executed: true,
         skipped_reason: 'critic_invalid_json_failed_closed',
         passed: false,
         issues: [],
         retry_hint:
-          '独立审查器 Critic 返回了非法 JSON 或缺失必填字段（passed/issues），按 fail-closed 策略拦截初稿，请紧贴用户原词保持客观克制重写。',
+          '独立审查器 Critic 返回了非法 JSON 或不符合 schema（passed/issues），按 fail-closed 策略拦截初稿，请紧贴用户原词保持客观克制重写。',
         usage: res.usage,
       };
     }
 
-    const issues: CriticIssue[] = [];
-    for (const item of parsed.value.issues) {
-      if (
-        isRecord(item) &&
-        typeof item.type === 'string' &&
-        VALID_ISSUE_TYPES.has(item.type)
-      ) {
-        issues.push({
-          type: item.type as CriticIssueType,
-          severity: item.severity === 'high' ? 'high' : 'low',
-          explanation: typeof item.explanation === 'string' ? item.explanation.trim() : '',
-        });
-      }
-    }
+    const issues: CriticIssue[] = validated.value.issues.map((item) => ({
+      type: item.type,
+      severity: item.severity,
+      explanation: item.explanation ? item.explanation.trim() : '',
+    }));
 
     const hasHighIssue = issues.some((i) => i.severity === 'high');
-    const passed = parsed.value.passed && !hasHighIssue;
+    const passed = validated.value.passed && !hasHighIssue;
     const retryHint = passed
       ? ''
       : [
