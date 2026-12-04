@@ -152,6 +152,7 @@ export function compileDeliverables(
 
   const active = state.graph.nodes.filter((n) => n.status !== 'rejected');
   const allRedactions: PIIRedaction[] = [];
+  let heuristicHitCount = 0;
   const isDelegated = state.flow_mode === 'delegated';
 
   const redactAndSanitize = (raw: string): string => {
@@ -161,6 +162,7 @@ export function compileDeliverables(
     }
     const r = redactPII(raw, options);
     allRedactions.push(...r.redactions);
+    heuristicHitCount += r.heuristic_hit_count;
     return sanitizeBriefText(r.redacted_text);
   };
 
@@ -244,6 +246,7 @@ export function compileDeliverables(
     if (isDelegated) {
       const secondPass = redactPII(sanitized, options);
       allRedactions.push(...secondPass.redactions);
+      heuristicHitCount += secondPass.heuristic_hit_count;
       markdown = secondPass.redacted_text;
     } else {
       markdown = sanitized;
@@ -286,6 +289,7 @@ export function compileDeliverables(
         ...safeCore,
         delivery_status: 'needs_pii_review',
         pii_review_required: true,
+        unresolved_pii_count: heuristicHitCount,
         guardrail_passed: safeCheck.passed,
         guardrail_violations: guardrail.violations,
         review_preview_markdown: safeMarkdown,
@@ -305,6 +309,7 @@ export function compileDeliverables(
       ...briefCore,
       delivery_status: 'needs_pii_review',
       pii_review_required: true,
+      unresolved_pii_count: heuristicHitCount,
       guardrail_passed: true,
       guardrail_violations: [],
       review_preview_markdown: markdown,
@@ -326,25 +331,44 @@ export function compileDeliverables(
   };
 }
 
+export interface ApproveBriefReviewInput {
+  /** Respondent explicitly confirmed auto-redacted heuristic PII items after inspection. */
+  confirmed_redactions?: boolean;
+  /** Optional respondent-edited markdown replacing the auto-generated preview. */
+  edited_markdown?: string;
+  additional_known_names?: string[];
+  additional_known_companies?: string[];
+}
+
 /**
  * Explicit respondent approval gate that converts a `needs_pii_review` brief into
- * a `deliverable` brief after re-verifying brief guardrails.
+ * a `deliverable` brief after re-verifying PII redaction and brief guardrails.
+ *
+ * When unresolved heuristic PII hits exist (`unresolved_pii_count > 0`), blind verbatim
+ * promotion without explicit confirmation/editing fails closed to the deterministic safe template.
  */
 export function approveBriefAfterPIIReview(
   brief: PreSessionBrief,
+  reviewInput?: ApproveBriefReviewInput,
 ): DeliverablePreSessionBrief {
   if (brief.delivery_status === 'deliverable') {
     return brief;
   }
-  const check = checkBriefGuardrails(brief.review_preview_markdown);
-  const { review_preview_markdown, delivery_status: _s, pii_review_required: _p, ...base } = brief;
-  if (!check.passed) {
+  const {
+    review_preview_markdown,
+    unresolved_pii_count,
+    delivery_status: _s,
+    pii_review_required: _p,
+    ...base
+  } = brief;
+
+  const buildSafeDelivered = (reason: string, violations = base.guardrail_violations): DeliverablePreSessionBrief => {
     const safeMarkdown = [
       '# 会前 23 小时意图冰山简报（安全降级模板）',
       '',
       '- **会谈主题**：会前沟通准备',
       `- **生成时间**：${base.generated_at}`,
-      '- **状态说明**：核准前护栏复检未通过，已按 fail-closed 策略暂扣原文内容。',
+      `- **状态说明**：${reason}`,
       '',
       '---',
       `_${base.disclaimer}_`,
@@ -360,16 +384,49 @@ export function approveBriefAfterPIIReview(
       delivery_status: 'deliverable',
       pii_review_required: false,
       guardrail_passed: checkBriefGuardrails(safeMarkdown).passed,
-      guardrail_violations: check.violations,
+      guardrail_violations: violations,
       markdown: safeMarkdown,
     };
+  };
+
+  // Block blind verbatim promotion when heuristic PII hits remain unacknowledged
+  const hasExplicitReview =
+    reviewInput?.confirmed_redactions === true ||
+    (typeof reviewInput?.edited_markdown === 'string' &&
+      reviewInput.edited_markdown.trim().length > 0);
+  if (unresolved_pii_count > 0 && !hasExplicitReview) {
+    return buildSafeDelivered(
+      '检测到启发式疑似隐私脱敏项但尚未收到受访者显式核准或逐字段改写，已按 fail-closed 策略降级输出安全模板。',
+    );
+  }
+
+  let candidateMarkdown =
+    typeof reviewInput?.edited_markdown === 'string' &&
+    reviewInput.edited_markdown.trim().length > 0
+      ? reviewInput.edited_markdown.trim()
+      : review_preview_markdown;
+
+  // Always re-run PII redaction with any additional known lists before release
+  const redactionPass = redactPII(candidateMarkdown, {
+    known_names: reviewInput?.additional_known_names,
+    known_companies: reviewInput?.additional_known_companies,
+  });
+  candidateMarkdown = redactionPass.redacted_text;
+
+  const check = checkBriefGuardrails(candidateMarkdown);
+  if (!check.passed) {
+    return buildSafeDelivered(
+      '核准前护栏复检未通过，已按 fail-closed 策略暂扣原文内容。',
+      check.violations,
+    );
   }
   return {
     ...base,
+    pii_redactions: [...base.pii_redactions, ...redactionPass.redactions],
     delivery_status: 'deliverable',
     pii_review_required: false,
     guardrail_passed: true,
     guardrail_violations: [],
-    markdown: review_preview_markdown,
+    markdown: candidateMarkdown,
   };
 }

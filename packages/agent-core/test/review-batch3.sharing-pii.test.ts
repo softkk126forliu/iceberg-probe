@@ -155,7 +155,9 @@ test('Batch3-R4796384679: Mode-split 3-tier PII — solo preserves ordinary name
   assert.ok(delHeuristic.pre_session_brief.review_preview_markdown.includes('[某机构]'));
 
   // Explicit approval converts needs_pii_review -> deliverable
-  const approved = approveBriefAfterPIIReview(delHeuristic.pre_session_brief);
+  const approved = approveBriefAfterPIIReview(delHeuristic.pre_session_brief, {
+    confirmed_redactions: true,
+  });
   assert.equal(approved.delivery_status, 'deliverable');
   assert.equal(approved.pii_review_required, false);
   assert.ok(approved.markdown.includes('[某相关方]'));

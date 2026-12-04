@@ -395,6 +395,8 @@ export interface DeliverablePreSessionBrief extends PreSessionBriefBase {
 export interface NeedsPIIReviewPreSessionBrief extends PreSessionBriefBase {
   delivery_status: 'needs_pii_review';
   pii_review_required: true;
+  /** Number of heuristic PII redactions detected; consumed by approval gate to block blind promotion. */
+  unresolved_pii_count: number;
   /** Third-party deliverable markdown is withheld at type & runtime level until explicit PII review approval. */
   markdown?: never;
   /** Preview shown ONLY to the respondent for manual PII review before release. */

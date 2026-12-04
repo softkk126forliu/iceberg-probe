@@ -224,6 +224,11 @@ const SURNAME_WITH_TITLE_REGEX =
 const CONTEXT_ORDINARY_NAME_REGEX =
   /(和|与|跟|向|找|被|让|由|给|叫|名叫|同事|领导|老板|合伙人|客户|搭档|对接人)\s*([赵钱孙李周吴郑王冯陈褚卫蒋沈韩杨朱秦尤许何吕施张孔曹严华金魏陶姜黄刘林徐郭马罗梁宋谢唐邓彭萧蔡潘田董袁于余叶杜苏魏程吕丁沈任姚卢傅钟崔谭廖范汪陆金石戴贾韦夏邱方侯邹熊孟秦白江阎薛尹段雷黎史龙陶贺顾毛郝龚邵万钱严赖武莫孔][一-龥]{1,2})/g;
 const STANDALONE_PLACEHOLDER_NAME_REGEX = /(?:张三|李四|王五|赵六|陈七|周八)/g;
+const NICKNAME_REGEX = /阿[A-Za-z][A-Za-z0-9]{0,10}/g;
+const CONTEXT_NICKNAME_OR_LATIN_NAME_REGEX =
+  /(和|与|跟|向|找|被|让|由|给|叫|名叫|同事|领导|老板|合伙人|客户|搭档|对接人)\s*(阿[一-龥A-Za-z]{1,2}|[小老大][赵钱孙李周吴郑王冯陈褚卫蒋沈韩杨朱秦尤许何吕施张孔曹严华金魏陶姜黄刘林徐郭马罗梁宋谢唐邓彭萧蔡潘田董袁于余叶杜苏魏程吕丁沈任姚卢傅钟崔谭廖范汪陆金石戴贾韦夏邱方侯邹熊孟秦白江阎薛尹段雷黎史龙陶贺顾毛郝龚邵万钱严赖武莫孔]|[A-Z][A-Za-z0-9_-]{1,15})/g;
+const CONTEXT_LATIN_ORG_REGEX =
+  /(在|于|就职于|供职于|来自|加入)\s*([A-Z][A-Za-z0-9_-]{2,20})/g;
 
 const NON_NAME_STOPWORDS = new Set<string>([
   '上周', '下周', '本周', '周一', '周二', '周三', '周四', '周五', '周六', '周日', '周末', '周报', '周期',
@@ -282,10 +287,23 @@ export function redactPII(
     }
   }
 
-  // Tier 2: Heuristic localized masking for unlisted companies & ordinary/titled names
+  // Tier 2: Heuristic localized masking for unlisted companies & ordinary/titled/nickname names
   applyReplace(COMPANY_REGEX, 'company_name', '[某机构]', 'heuristic');
   applyReplace(SURNAME_WITH_TITLE_REGEX, 'person_name', '[某相关方]', 'heuristic');
   applyReplace(STANDALONE_PLACEHOLDER_NAME_REGEX, 'person_name', '[某相关方]', 'heuristic');
+  applyReplace(NICKNAME_REGEX, 'person_name', '[某相关方]', 'heuristic');
+
+  out = out.replace(CONTEXT_LATIN_ORG_REGEX, (_fullMatch, cue: string) => {
+    redactions.push({ type: 'company_name', placeholder: '[某机构]', source: 'heuristic' });
+    heuristicHitCount += 1;
+    return `${cue}[某机构]`;
+  });
+
+  out = out.replace(CONTEXT_NICKNAME_OR_LATIN_NAME_REGEX, (_fullMatch, cue: string) => {
+    redactions.push({ type: 'person_name', placeholder: '[某相关方]', source: 'heuristic' });
+    heuristicHitCount += 1;
+    return `${cue}[某相关方]`;
+  });
 
   out = out.replace(CONTEXT_ORDINARY_NAME_REGEX, (fullMatch, cue: string, candidate: string) => {
     if (NON_NAME_STOPWORDS.has(candidate)) {

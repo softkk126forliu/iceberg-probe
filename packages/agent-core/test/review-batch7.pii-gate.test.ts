@@ -72,7 +72,7 @@ test('Batch7-PII-Gate: delegated brief with pii_review_required=true MUST withho
   assert.ok(brief.review_preview_markdown.includes('[某相关方]'));
 
   // Explicit respondent approval unlocks deliverable markdown
-  const approved = approveBriefAfterPIIReview(brief);
+  const approved = approveBriefAfterPIIReview(brief, { confirmed_redactions: true });
   assert.equal(approved.delivery_status, 'deliverable');
   assert.equal(approved.pii_review_required, false);
   assert.ok(approved.markdown.includes('[某相关方]'));

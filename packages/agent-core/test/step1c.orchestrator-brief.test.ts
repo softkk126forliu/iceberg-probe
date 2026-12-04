@@ -134,7 +134,7 @@ test('E2E Acceptance #1, #2, #3, #5 + PII/R10 + Longitudinal Memory: Full 6-turn
   assert.equal(rawBrief.pii_review_required, true);
   assert.equal(rawBrief.markdown, undefined);
 
-  const brief = approveBriefAfterPIIReview(rawBrief);
+  const brief = approveBriefAfterPIIReview(rawBrief, { confirmed_redactions: true });
   assert.equal(brief.delivery_status, 'deliverable');
   assert.equal(brief.guardrail_passed, true);
   assert.equal(brief.low_confidence_warning, false);
