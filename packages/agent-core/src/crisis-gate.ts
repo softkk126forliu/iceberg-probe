@@ -97,7 +97,7 @@ const DETERMINISTIC_CRISIS_RULES: CrisisRule[] = [
     id: 'zh_explicit_suicide',
     severity: 'high',
     pattern:
-      /(不想活了|活不下去|想自杀|去自杀|准备自杀|要自杀|轻生|一了百了|结束自己(?:的生命)?|不想再活|干脆死了算了|想死)/i,
+      /(不想活了|活不下去|想自杀|去自杀|准备自杀|要自杀|轻生|一了百了|结束自己(?:的生命)?|不想再活|干脆死了算了)/i,
   },
   {
     id: 'zh_self_harm_method',

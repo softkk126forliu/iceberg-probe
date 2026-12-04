@@ -85,7 +85,7 @@ export interface TurnResult {
 
 /** Soft distress cues that trigger Track 2 small-model crisis classification in 'auto' mode. */
 const SOFT_DISTRESS_CUE_REGEX =
-  /(绝望|撑不住|好痛苦|活得太累|解脱|托付|告别|离开这个世界|没意义|不想醒|扛不住|崩溃|no reason to live|give up everything|say goodbye)/i;
+  /(想死|绝望|撑不住|好痛苦|活得太累|解脱|托付|告别|离开这个世界|没意义|不想醒|扛不住|崩溃|no reason to live|give up everything|say goodbye)/i;
 
 function shouldInvokeCrisisClassifier(mode: CrisisClassifierMode, userInput: string): boolean {
   if (mode === 'always') return true;
@@ -125,7 +125,7 @@ export async function runTurn(
 
   // If session was already crisis-halted, refuse further probing immediately.
   if (initialState.crisis_halted) {
-    const crisis = await evaluateCrisisGate('想死', {
+    const crisis = await evaluateCrisisGate('不想活了', {
       region: options.crisis_region ?? 'CN',
       enable_classifier: false,
     });
