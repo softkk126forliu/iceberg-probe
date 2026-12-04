@@ -70,9 +70,10 @@ export class InMemoryMemoryStore implements MemoryStore {
       const matchesNodeFact = (f: MemoryFact): boolean =>
         f.id === factId || (f.kind === node.type && knownLabels.has(f.label));
 
-      // Reconcile rejected nodes by removing/tombstoning prior saved facts
+      // Tombstone/delete strictly by stable factId so rejecting a node in this session
+      // never deletes same-labeled confirmed facts from earlier sessions.
       if (node.status === 'rejected') {
-        existing = existing.filter((f) => !matchesNodeFact(f));
+        existing = existing.filter((f) => f.id !== factId);
         continue;
       }
 
