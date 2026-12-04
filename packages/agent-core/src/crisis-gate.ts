@@ -11,6 +11,7 @@
  * Any triggered crisis assessment halts probing and sets report_to_initiator = false (R8).
  */
 
+import { pinyin } from 'pinyin-pro';
 import {
   UNTRUSTED_DATA_SECURITY_RULE,
   serializeUntrustedBlock,
@@ -181,13 +182,59 @@ function stripBenignIdioms(text: string): string {
   return sanitized;
 }
 
+/**
+ * Pinyin-form benign idioms excluded AFTER pinyin normalization so mixed-script idioms
+ * like "累得xiang死", "笑si了", "想si你了" do not falsely trigger soft cues.
+ */
+const PINYIN_BENIGN_EXCLUSION_PATTERNS: RegExp[] = [
+  /\b(?:lei|mang|qi|ji|kun|e|re|leng|xiao|chan|gan\s*ga|wu\s*liao|fan|teng|suan|xia)\s*de\s*(?:dou|kuai|zhi)?\s*xiang\s*(?:si|sui)\b/g,
+  /\bxiao\s*(?:si|sui)\s*(?:le)?\b/g,
+  /\bxiang\s*(?:si|sui)\s*ni\s*le\b/g,
+  /\bhao\s*jiu\s*bu\s*jian\s*xiang\s*(?:si|sui)\s*wo\s*le\b/g,
+  /\bqi\s*(?:si|sui)\s*wo\s*le\b/g,
+  /\bbu\s*xiang\s*huo\s*(?:er|dong)\b/g,
+];
+
+/**
+ * Pinyin-level soft-cue patterns ONLY for expanding Track 2 classifier triggers
+ * (homophone evasion & ASR homophone errors). NEVER used for deterministic Track 1 halts.
+ */
+const PINYIN_SOFT_CUE_REGEX =
+  /(?:\bzi\s*sha\b|\bzisha\b|\bzi\s*can\b|\bqing\s*sheng\b|\bxiang\s*(?:si|sui)\b|\bxiangsi\b|\bxiangsui\b|\bbu\s*xiang\s*huo\b|\bbuxianghuo\b|\bhuo\s*bu\s*xia\s*qu\b|\btiao\s*(?:lou|he|jiang|hai|ya|qiao)\b|\bge\s*wan\b|\bshao\s*tan\b|\bshang\s*diao\b)/i;
+
+function normalizeToPinyinForSoftCue(sanitizedText: string): string {
+  // Convert Han characters using pinyin-pro phrase-level polyphone disambiguation
+  const rawPinyin = pinyin(sanitizedText, {
+    toneType: 'none',
+    nonZh: 'consecutive',
+    separator: ' ',
+  })
+    .toLowerCase()
+    .replace(/[^\p{L}\p{N}]+/gu, ' ')
+    .trim();
+
+  // Map homophone numeral '4' -> 'si' in pinyin syllable contexts (e.g. "想4了" -> "xiang si le")
+  let normalized = rawPinyin.replace(/(^|\s)4(?=\s|$)/g, '$1si');
+
+  for (const pat of PINYIN_BENIGN_EXCLUSION_PATTERNS) {
+    normalized = normalized.replace(pat, '');
+  }
+  return normalized.replace(/\s+/g, ' ').trim();
+}
+
 export function hasSoftDistressCue(text: string): boolean {
+  // Strict order: stripBenignIdioms (original text) -> original/veiled soft cue -> pinyin soft cue
   const sanitized = stripBenignIdioms(text);
   if (!sanitized) return false;
-  return (
+  if (
     SOFT_DISTRESS_CUE_REGEX.test(sanitized) ||
     VEILED_FAREWELL_SOFT_CUE_REGEX.test(sanitized)
-  );
+  ) {
+    return true;
+  }
+  const pinyinNormalized = normalizeToPinyinForSoftCue(sanitized);
+  if (!pinyinNormalized) return false;
+  return PINYIN_SOFT_CUE_REGEX.test(pinyinNormalized);
 }
 
 export interface CrisisGateOptions {
