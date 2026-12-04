@@ -1,6 +1,11 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { MockLLMProvider, runCritic } from '../src/index.js';
+import {
+  MockLLMProvider,
+  createSessionState,
+  runCritic,
+  runTurn,
+} from '../src/index.js';
 import { RouteDecision, WorkerOutput } from '../src/types.js';
 
 function makeRoute(): RouteDecision {
@@ -60,4 +65,39 @@ test('PR3-4: Critic fails closed on malformed issues elements (null, unknown typ
   assert.equal(okRes.issues[0]?.type, 'leading_words');
   assert.equal(okRes.issues[0]?.severity, 'low');
   assert.equal(okRes.issues[0]?.explanation, '');
+});
+
+test('PR4-6: orchestrator runTurn rejects worker draft when Critic returns malformed issues elements (null / unknown type / missing severity)', async () => {
+  const provider = new MockLLMProvider([
+    {
+      operation: 'sensor',
+      response: {
+        defense_stance: { primary: 'blaming', confidence: 0.9, evidence_span: '全是他们的错' },
+        fast_thinking_trap: { detected: false, type: 'none' },
+        safety_readiness: 0.3,
+        llm_depth_hint: 1,
+        meta_event: 'normal',
+        extracted_candidates: [],
+        user_exact_words: [],
+      },
+    },
+    { operation: 'worker', response: JSON.stringify(sampleDraft) },
+    { operation: 'critic', response: '{"passed":true,"issues":[null]}' },
+    { operation: 'worker', response: JSON.stringify(sampleDraft) },
+    { operation: 'critic', response: '{"passed":true,"issues":[{"type":"unknown","severity":"high"}]}' },
+    { operation: 'worker', response: JSON.stringify(sampleDraft) },
+    { operation: 'critic', response: '{"passed":true,"issues":[{"type":"leading_words"}]}' },
+  ]);
+
+  const state = createSessionState({ session_id: 'pr4-6', topic: '排期争议' });
+  const res = await runTurn(state, '全是他们的错', {
+    provider,
+    max_retries: 2,
+    critic_policy: { mode: 'high_risk_and_sample', sample_rate: 0 },
+  });
+
+  assert.equal(res.trace.attempts.length, 3);
+  assert.equal(res.trace.degraded_to_template, true);
+  assert.notEqual(res.reply_text, sampleDraft.reflection);
+  assert.equal(res.output?.question, null);
 });
