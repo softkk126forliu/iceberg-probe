@@ -15,21 +15,30 @@ import {
   serializeUntrustedBlock,
 } from './prompt-data.js';
 import {
+  parseAndValidateJson,
+  vArray,
+  vBoolean,
+  vEnum,
+  vNullable,
+  vNumber,
+  vObject,
+  vOptional,
+  vString,
+} from './schema-validator.js';
+import {
   CONTRADICTION_CONFIDENCE_THRESHOLD,
   buildCompactStateSummary,
 } from './state.js';
 import {
   ContradictionSignal,
+  IcebergDepth,
   LLMProvider,
   LLMUsage,
   SessionState,
   TurnDiagnosis,
   clamp,
   emptyUsage,
-  isRecord,
   mergeUsage,
-  safeParseJson,
-  validateTurnDiagnosis,
 } from './types.js';
 
 export interface SensorOptions {
@@ -71,6 +80,59 @@ const CONTRADICTION_SYSTEM_PROMPT = [
   UNTRUSTED_DATA_SECURITY_RULE,
   'Output ONLY JSON: {"contradiction": null | {"node_id": string, "confidence": 0..1, "reason": string, "user_quote": string}}.',
 ].join('\n');
+
+const CONTRADICTION_OBJECT_SCHEMA = vObject({
+  node_id: vString({ nonEmpty: true }),
+  confidence: vNumber({ min: 0, max: 1 }),
+  reason: vString(),
+  user_quote: vString(),
+});
+
+const CONTRADICTION_RESPONSE_SCHEMA = vObject({
+  contradiction: vNullable(CONTRADICTION_OBJECT_SCHEMA),
+});
+
+const SENSOR_RESPONSE_SCHEMA = vObject({
+  defense_stance: vObject({
+    primary: vEnum(['blaming', 'placating', 'super_reasonable', 'distracting', 'open'] as const),
+    confidence: vNumber({ min: 0, max: 1 }),
+    evidence_span: vString(),
+  }),
+  fast_thinking_trap: vObject({
+    detected: vBoolean(),
+    type: vEnum([
+      'demanding_instant_answer',
+      'binary_option_fixation',
+      'venting_loop',
+      'vague_avoidance',
+      'none',
+    ] as const),
+    evidence_span: vOptional(vString()),
+  }),
+  safety_readiness: vNumber({ min: 0, max: 1 }),
+  llm_depth_hint: vNumber({ min: 1, max: 6 }),
+  meta_event: vEnum([
+    'normal',
+    'off_topic',
+    'counter_question',
+    'request_advice',
+    'confirm_paraphrase',
+    'deny_paraphrase',
+    'node_edited',
+    'session_resume',
+  ] as const),
+  extracted_candidates: vArray(
+    vObject({
+      kind: vEnum(['surface_A', 'defense_shell', 'assumption', 'tension', 'core_B'] as const),
+      label: vString({ nonEmpty: true }),
+      user_quote: vString(),
+      confidence: vNumber({ min: 0, max: 100 }),
+    }),
+  ),
+  user_exact_words: vArray(vString()),
+  contradiction: vOptional(vNullable(CONTRADICTION_OBJECT_SCHEMA)),
+  confirmed_node_id: vOptional(vNullable(vString())),
+});
 
 function buildDegradedDiagnosis(userInput: string): TurnDiagnosis {
   const snippet = userInput.trim().slice(0, 24);
@@ -132,17 +194,16 @@ async function runContradictionPass(
       ],
     });
 
-    const parsed = safeParseJson(res.content);
-    if (!parsed.ok || !isRecord(parsed.value) || !isRecord(parsed.value.contradiction)) {
+    const validated = parseAndValidateJson(res.content, CONTRADICTION_RESPONSE_SCHEMA);
+    if (!validated.ok || validated.value.contradiction === null) {
       return { contradiction: null, usage: res.usage, model: res.model };
     }
 
-    const c = parsed.value.contradiction;
-    const nodeId = typeof c.node_id === 'string' ? c.node_id.trim() : '';
-    const confidence = typeof c.confidence === 'number' ? clamp(c.confidence, 0, 1) : 0;
+    const c = validated.value.contradiction;
+    const nodeId = c.node_id.trim();
+    const confidence = clamp(c.confidence, 0, 1);
 
     if (
-      !nodeId ||
       confidence < CONTRADICTION_CONFIDENCE_THRESHOLD ||
       !confirmedNodes.some((n) => n.id === nodeId)
     ) {
@@ -153,8 +214,8 @@ async function runContradictionPass(
       contradiction: {
         node_id: nodeId,
         confidence,
-        reason: typeof c.reason === 'string' ? c.reason.trim() : '',
-        user_quote: typeof c.user_quote === 'string' ? c.user_quote.trim() : '',
+        reason: c.reason.trim(),
+        user_quote: c.user_quote.trim(),
       },
       usage: res.usage,
       model: res.model,
@@ -205,12 +266,32 @@ export async function runSensor(
     totalUsage = mergeUsage(totalUsage, res.usage);
     model = res.model;
 
-    const parsed = safeParseJson(res.content);
-    if (!parsed.ok) {
+    const validated = parseAndValidateJson(res.content, SENSOR_RESPONSE_SCHEMA);
+    if (!validated.ok) {
       diagnosis = buildDegradedDiagnosis(userInput);
     } else {
-      const validated = validateTurnDiagnosis(parsed.value);
-      diagnosis = validated.ok ? validated.value : buildDegradedDiagnosis(userInput);
+      const v = validated.value;
+      diagnosis = {
+        defense_stance: v.defense_stance,
+        fast_thinking_trap: v.fast_thinking_trap,
+        safety_readiness: clamp(v.safety_readiness, 0, 1),
+        llm_depth_hint: clamp(Math.round(v.llm_depth_hint), 1, 6) as IcebergDepth,
+        meta_event: v.meta_event,
+        extracted_candidates: v.extracted_candidates.map((c) => ({
+          kind: c.kind,
+          label: c.label.trim(),
+          user_quote: c.user_quote.trim(),
+          confidence: clamp(Math.round(c.confidence), 0, 100),
+        })),
+        user_exact_words: v.user_exact_words
+          .map((w) => w.trim())
+          .filter((w) => w.length > 0),
+        contradiction: v.contradiction ?? null,
+        confirmed_node_id:
+          v.confirmed_node_id && v.confirmed_node_id.trim().length > 0
+            ? v.confirmed_node_id.trim()
+            : null,
+      };
     }
   } catch {
     diagnosis = buildDegradedDiagnosis(userInput);

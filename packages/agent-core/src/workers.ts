@@ -13,6 +13,16 @@ import {
   serializeUntrustedBlock,
 } from './prompt-data.js';
 import {
+  parseAndValidateJson,
+  vArray,
+  vEnum,
+  vNullable,
+  vNumber,
+  vObject,
+  vOptional,
+  vString,
+} from './schema-validator.js';
+import {
   LLMProvider,
   LLMUsage,
   RouteDecision,
@@ -20,9 +30,24 @@ import {
   SessionState,
   TurnDiagnosis,
   WorkerOutput,
-  safeParseJson,
-  validateWorkerOutput,
+  clamp,
 } from './types.js';
+
+const WORKER_OUTPUT_SCHEMA = vObject({
+  reflection: vString(),
+  question: vNullable(vString()),
+  candidate_chips: vArray(vString()),
+  node_updates: vArray(
+    vObject({
+      action: vEnum(['add', 'update'] as const),
+      node_id: vOptional(vString()),
+      type: vEnum(['surface_A', 'defense_shell', 'assumption', 'tension', 'core_B'] as const),
+      label: vString({ nonEmpty: true }),
+      user_quote: vString(),
+      confidence: vNumber({ min: 0, max: 100 }),
+    }),
+  ),
+});
 
 export interface WorkerRunOptions {
   retry_feedback?: string;
@@ -196,18 +221,7 @@ export async function runWorker(
     ],
   });
 
-  const parsed = safeParseJson(res.content);
-  if (!parsed.ok) {
-    return {
-      output: null,
-      raw_content: res.content,
-      parse_error: `JSON parse failed: ${parsed.error}`,
-      usage: res.usage,
-      model: res.model,
-    };
-  }
-
-  const validated = validateWorkerOutput(parsed.value);
+  const validated = parseAndValidateJson(res.content, WORKER_OUTPUT_SCHEMA);
   if (!validated.ok) {
     return {
       output: null,
@@ -218,8 +232,21 @@ export async function runWorker(
     };
   }
 
+  const v = validated.value;
   return {
-    output: validated.value,
+    output: {
+      reflection: v.reflection.trim(),
+      question: v.question === null ? null : v.question.trim() || null,
+      candidate_chips: v.candidate_chips.map((c) => c.trim()).filter((c) => c.length > 0),
+      node_updates: v.node_updates.map((u) => ({
+        action: u.action,
+        node_id: u.node_id,
+        type: u.type,
+        label: u.label.trim(),
+        user_quote: u.user_quote.trim(),
+        confidence: clamp(Math.round(u.confidence), 0, 100),
+      })),
+    },
     raw_content: res.content,
     usage: res.usage,
     model: res.model,

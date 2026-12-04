@@ -4,6 +4,7 @@
 
 export * from './types.js';
 export * from './prompt-data.js';
+export * from './schema-validator.js';
 export * from './crisis-gate.js';
 export * from './state.js';
 export * from './memory.js';
