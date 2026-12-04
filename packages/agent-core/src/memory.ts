@@ -55,14 +55,29 @@ export class InMemoryMemoryStore implements MemoryStore {
     }
 
     const key = scopeKey(tenant);
-    const existing = this.store.get(key) ?? [];
+    let existing = [...(this.store.get(key) ?? [])];
     const saved: MemoryFact[] = [];
 
     for (const node of graph.nodes) {
-      if (node.status !== 'confirmed' && node.status !== 'edited') continue;
       if (node.type !== 'core_B' && node.type !== 'assumption') continue;
 
       const factId = `${sessionId}:${node.id}`;
+      const knownLabels = new Set<string>([
+        node.label,
+        ...node.history.map((rev) => rev.label),
+      ]);
+
+      const matchesNodeFact = (f: MemoryFact): boolean =>
+        f.id === factId || (f.kind === node.type && knownLabels.has(f.label));
+
+      // Reconcile rejected nodes by removing/tombstoning prior saved facts
+      if (node.status === 'rejected') {
+        existing = existing.filter((f) => !matchesNodeFact(f));
+        continue;
+      }
+
+      if (node.status !== 'confirmed' && node.status !== 'edited') continue;
+
       const fact: MemoryFact = {
         id: factId,
         tenant_id: tenant.tenant_id,
@@ -75,14 +90,9 @@ export class InMemoryMemoryStore implements MemoryStore {
         updated_at: nowIso,
       };
 
-      const idx = existing.findIndex(
-        (f) => f.kind === fact.kind && f.label === fact.label,
-      );
-      if (idx >= 0) {
-        existing[idx] = fact;
-      } else {
-        existing.push(fact);
-      }
+      // Replace prior fact(s) matched by stable factId or historical revision aliases
+      existing = existing.filter((f) => !matchesNodeFact(f));
+      existing.push(fact);
       saved.push(fact);
     }
 

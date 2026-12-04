@@ -224,9 +224,15 @@ export function upsertNodeWithPriority(
   const normalizedIncoming = normalizeText(proposal.label);
   const incomingPriority = NODE_SOURCE_PRIORITY[proposal.source];
 
+  const matchesNodeLabelOrRevision = (node: IcebergNode): boolean => {
+    if (node.type !== proposal.type) return false;
+    if (normalizeText(node.label) === normalizedIncoming) return true;
+    return node.history.some((rev) => normalizeText(rev.label) === normalizedIncoming);
+  };
+
   const existingIndex = graph.nodes.findIndex((n) => {
     if (proposal.node_id && n.id === proposal.node_id) return true;
-    return n.type === proposal.type && normalizeText(n.label) === normalizedIncoming;
+    return matchesNodeLabelOrRevision(n);
   });
 
   if (existingIndex >= 0) {
@@ -287,12 +293,9 @@ export function upsertNodeWithPriority(
     };
   }
 
-  // Also prevent re-creating a same-type node that matches a user-rejected node's label
+  // Also prevent re-creating a same-type node that matches a user-rejected node's label or prior revision
   const rejectedMatch = graph.nodes.find(
-    (n) =>
-      n.status === 'rejected' &&
-      n.type === proposal.type &&
-      normalizeText(n.label) === normalizedIncoming,
+    (n) => n.status === 'rejected' && matchesNodeLabelOrRevision(n),
   );
   if (rejectedMatch && proposal.source !== 'user_edit') {
     return {
