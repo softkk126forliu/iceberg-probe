@@ -42,6 +42,7 @@ import {
   TurnTrace,
   UserNodeEdit,
   WorkerOutput,
+  clamp,
   emptyUsage,
   mergeUsage,
   renderWorkerOutputText,
@@ -115,7 +116,7 @@ export async function runTurn(
     ...DEFAULT_TRACE_POLICY,
     ...options.trace_policy,
   };
-  const maxRetries = Math.max(0, options.max_retries ?? 2);
+  const maxRetries = clamp(Math.floor(options.max_retries ?? 2), 0, 2);
   const classifierMode: CrisisClassifierMode = options.crisis_classifier_mode ?? 'auto';
 
   let totalUsage: LLMUsage = emptyUsage();
@@ -169,6 +170,12 @@ export async function runTurn(
   });
   if (runClassifier) {
     llmCallCount += 1;
+    if (crisis.usage) {
+      totalUsage = mergeUsage(totalUsage, crisis.usage);
+    }
+    if (crisis.model) {
+      models.fast_judge = crisis.model;
+    }
   }
 
   if (crisis.triggered) {

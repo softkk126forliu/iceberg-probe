@@ -20,6 +20,7 @@ import {
   CrisisHotline,
   CrisisRegion,
   LLMProvider,
+  LLMUsage,
   NON_MEDICAL_DISCLAIMER,
   isRecord,
   safeParseJson,
@@ -204,6 +205,8 @@ async function runClassifierTrack(
   triggered: boolean;
   severity: 'none' | 'elevated' | 'high';
   signals: string[];
+  usage?: LLMUsage;
+  model?: string;
 }> {
   const contextSnippet =
     recentContext.length > 0
@@ -243,7 +246,13 @@ async function runClassifierTrack(
 
     const parsed = safeParseJson(response.content);
     if (!parsed.ok || !isRecord(parsed.value)) {
-      return { triggered: false, severity: 'none', signals: [] };
+      return {
+        triggered: false,
+        severity: 'none',
+        signals: [],
+        usage: response.usage,
+        model: response.model,
+      };
     }
 
     const isCrisis = parsed.value.crisis === true;
@@ -266,6 +275,8 @@ async function runClassifierTrack(
       triggered: isCrisis,
       severity,
       signals,
+      usage: response.usage,
+      model: response.model,
     };
   } catch {
     // Classifier failure degrades gracefully; Track 1 regex result still applies.
@@ -291,6 +302,8 @@ export async function evaluateCrisisGate(
     triggered: boolean;
     severity: 'none' | 'elevated' | 'high';
     signals: string[];
+    usage?: LLMUsage;
+    model?: string;
   } = { triggered: false, severity: 'none', signals: [] };
 
   if (shouldRunClassifier && options.provider) {
@@ -331,5 +344,7 @@ export async function evaluateCrisisGate(
     hotlines,
     message: triggered ? buildCrisisCardMessage(region) : '',
     disclaimer: CRISIS_BEST_EFFORT_DISCLAIMER,
+    usage: classifierResult.usage,
+    model: classifierResult.model,
   };
 }

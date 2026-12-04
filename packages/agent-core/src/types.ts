@@ -118,6 +118,9 @@ export interface CrisisAssessment {
   hotlines: CrisisHotline[];
   message: string;
   disclaimer: string;
+  /** Optional classifier token usage & model when Track 2 executed. */
+  usage?: LLMUsage;
+  model?: string;
 }
 
 // ============================================================================
