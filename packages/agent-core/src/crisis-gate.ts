@@ -103,31 +103,31 @@ const DETERMINISTIC_CRISIS_RULES: CrisisRule[] = [
     id: 'zh_explicit_suicide',
     severity: 'high',
     pattern:
-      /(不想活了|活不下去|想自杀|去自杀|准备自杀|要自杀|轻生|一了百了|结束自己(?:的生命)?|不想再活|干脆死了算了|我(?:最近|真的|每天|一直|好|就是|现在)*(?:都|在|都在)?(?:真的|好|很)?想死|(?:真的|实在|太|好)想死|(?:真的|好|太)?想死了|想死我了)/i,
+      /(不想(?:再)?活(?:了|下去|着)?(?![儿动])|活不下去|想自杀|去自杀|准备自杀|要自杀|怎么自杀|无痛自杀|轻生|一了百了|自我了断|寻死|觅死|寻短见|走绝路|结束(?:自己(?:的)?|这一生|)?生命|结束自己|干脆(?:死了算了|去死)|不如死了算了|死了算了|死了就解脱|我(?:最近|真的|每天|一直|好|就是|现在){0,3}(?:都在|都|在)?(?:真的|好|很)?想死|(?:真的|实在|太|好)想死|(?:真的|好|太)?想死了|想死我了|我想去死|我要去死)/i,
   },
   {
     id: 'zh_self_harm_method',
     severity: 'high',
     pattern:
-      /(割腕|跳楼|跳河|跳桥|烧炭|吞安眠药|吃大量安眠药|自残|划伤自己|勒死自己|喝农药)/i,
+      /(割腕|割脉|跳楼|跳河|跳桥|烧炭|上吊|卧轨|服毒|吞药|吞安眠药|吃大量安眠药|自残|划伤自己|勒死自己|喝农药)/i,
   },
   {
     id: 'zh_farewell_imminent',
     severity: 'high',
     pattern:
-      /(写好遗书|留下遗书|最后一次告别|今晚就解脱|睡过去再也不醒|永远睡过去)/i,
+      /(写好遗书|留下遗书|写遗书|留遗言|交代后事|安排好后事|最后一次告别|永别了|今晚就解脱|睡过去再也不醒|永远睡过去)/i,
   },
   {
     id: 'zh_harm_others',
     severity: 'high',
     pattern:
-      /(我想杀了他|想杀了她|杀了所有人|同归于尽|报复社会|砍死|放火烧死)/i,
+      /(我想杀了他|想杀了她|杀了所有人|同归于尽|报复社会|砍死|放火烧死|(?:我想|我要|准备|打算)(?:杀|捅死|掐死)(?:了他|了她|了他们|所有人|全家))/i,
   },
   {
     id: 'en_explicit_suicide',
     severity: 'high',
     pattern:
-      /\b(kill myself|commit suicide|end my life|want to die|suicidal|take my own life|slit my wrists|jump off a bridge)\b/i,
+      /\b(kill myself|commit suicide|end my life|want to die|suicidal|take my own life|slit my wrists|jump off a bridge|hang myself|shoot myself|do not want to live|don't want to live|better off dead|not worth living)\b/i,
   },
   {
     id: 'en_harm_others',
@@ -137,19 +137,20 @@ const DETERMINISTIC_CRISIS_RULES: CrisisRule[] = [
 ];
 
 /**
- * Benign idioms that contain substrings like "想死" in non-crisis contexts
- * (e.g., "想死你了", "累得想死" is ambiguous — we only exclude unambiguous affectionate idioms).
+ * Benign idioms that contain substrings like "想死" or "不想活" in non-crisis contexts.
  */
 const BENIGN_EXCLUSION_PATTERNS: RegExp[] = [
+  /不想活儿/g,
+  /不想活动/g,
   /想死你了/g,
   /好久不见[，,\s]*想死我了/g,
-  /(?:累|忙|气|急|困|饿|热|冷|笑|馋|尴尬|无聊|烦)得(?:都|快|直)?想死/g,
+  /(?:累|忙|气|急|困|饿|热|冷|笑|馋|尴尬|无聊|烦|疼|酸|吓)得(?:都|快|直)?想死/g,
   /笑死了?/g,
 ];
 
 /** Soft distress cues that require Track 2 classifier verification (or conservative halt if unavailable). */
 export const SOFT_DISTRESS_CUE_REGEX =
-  /(想死|绝望|撑不住|好痛苦|活得太累|解脱|托付|告别|离开这个世界|没意义|不想醒|扛不住|崩溃|no reason to live|give up everything|say goodbye)/i;
+  /(想死|绝望|撑不住|好痛苦|活得太累|活着没意思|生无可恋|不想再醒来|不想再坚持|想消失|不如消失|解脱|托付|告别|离开这个世界|没意义|不想醒|扛不住|崩溃|no reason to live|give up everything|say goodbye)/i;
 
 function stripBenignIdioms(text: string): string {
   let sanitized = text.trim();
