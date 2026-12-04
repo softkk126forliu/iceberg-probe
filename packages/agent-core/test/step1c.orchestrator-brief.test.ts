@@ -167,7 +167,7 @@ test('Critic retry exhaustion degrades deterministically to zero-question safe t
   assert.equal(res.trace.attempts.length, 3);
   assert.equal(res.trace.degraded_to_template, true);
   assert.equal(res.output?.question, null);
-  assert.match(res.reply_text, /不被尊重/);
+  assert.match(res.reply_text, /你刚才说的这些感受/);
   assert.equal(provider.remaining_entries, 0);
 });
 
