@@ -133,37 +133,40 @@ export async function runCritic(
     });
 
     const parsed = safeParseJson(res.content);
-    if (!parsed.ok || !isRecord(parsed.value)) {
+    if (
+      !parsed.ok ||
+      !isRecord(parsed.value) ||
+      typeof parsed.value.passed !== 'boolean' ||
+      !Array.isArray(parsed.value.issues)
+    ) {
       return {
         executed: true,
         skipped_reason: 'critic_invalid_json_failed_closed',
         passed: false,
         issues: [],
         retry_hint:
-          '独立审查器 Critic 返回了非法 JSON，按 fail-closed 策略拦截初稿，请紧贴用户原词保持客观克制重写。',
+          '独立审查器 Critic 返回了非法 JSON 或缺失必填字段（passed/issues），按 fail-closed 策略拦截初稿，请紧贴用户原词保持客观克制重写。',
         usage: res.usage,
       };
     }
 
     const issues: CriticIssue[] = [];
-    if (Array.isArray(parsed.value.issues)) {
-      for (const item of parsed.value.issues) {
-        if (
-          isRecord(item) &&
-          typeof item.type === 'string' &&
-          VALID_ISSUE_TYPES.has(item.type)
-        ) {
-          issues.push({
-            type: item.type as CriticIssueType,
-            severity: item.severity === 'high' ? 'high' : 'low',
-            explanation: typeof item.explanation === 'string' ? item.explanation.trim() : '',
-          });
-        }
+    for (const item of parsed.value.issues) {
+      if (
+        isRecord(item) &&
+        typeof item.type === 'string' &&
+        VALID_ISSUE_TYPES.has(item.type)
+      ) {
+        issues.push({
+          type: item.type as CriticIssueType,
+          severity: item.severity === 'high' ? 'high' : 'low',
+          explanation: typeof item.explanation === 'string' ? item.explanation.trim() : '',
+        });
       }
     }
 
     const hasHighIssue = issues.some((i) => i.severity === 'high');
-    const passed = parsed.value.passed === false || hasHighIssue ? false : true;
+    const passed = parsed.value.passed && !hasHighIssue;
     const retryHint = passed
       ? ''
       : [
