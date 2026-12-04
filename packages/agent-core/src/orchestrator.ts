@@ -31,14 +31,17 @@ import {
   CompiledDeliverables,
   CrisisAssessment,
   CrisisRegion,
+  CriticResult,
   DEFAULT_TRACE_POLICY,
   DialogueTurnRecord,
+  GuardrailResult,
   LLMProvider,
   LLMUsage,
   PROMPT_VERSION,
   RouteDecision,
   SessionState,
   TraceStoragePolicy,
+  TurnDiagnosis,
   TurnTrace,
   UserNodeEdit,
   WorkerOutput,
@@ -87,6 +90,103 @@ function shouldInvokeCrisisClassifier(mode: CrisisClassifierMode, userInput: str
   if (mode === 'always') return true;
   if (mode === 'off') return false;
   return hasSoftDistressCue(userInput);
+}
+
+const REDACTED_BY_POLICY = '[REDACTED_BY_POLICY]';
+
+function redactDiagnosisForTrace(
+  diagnosis: TurnDiagnosis,
+  storeRawUserText: boolean,
+): TurnDiagnosis {
+  if (storeRawUserText) return diagnosis;
+  return {
+    ...diagnosis,
+    defense_stance: {
+      ...diagnosis.defense_stance,
+      evidence_span: diagnosis.defense_stance.evidence_span ? REDACTED_BY_POLICY : '',
+    },
+    fast_thinking_trap: {
+      ...diagnosis.fast_thinking_trap,
+      evidence_span:
+        diagnosis.fast_thinking_trap.evidence_span !== undefined
+          ? diagnosis.fast_thinking_trap.evidence_span
+            ? REDACTED_BY_POLICY
+            : ''
+          : undefined,
+    },
+    extracted_candidates: diagnosis.extracted_candidates.map((c) => ({
+      ...c,
+      user_quote: c.user_quote ? REDACTED_BY_POLICY : '',
+    })),
+    user_exact_words: diagnosis.user_exact_words.map(() => REDACTED_BY_POLICY),
+    contradiction: diagnosis.contradiction
+      ? {
+          ...diagnosis.contradiction,
+          user_quote: diagnosis.contradiction.user_quote ? REDACTED_BY_POLICY : '',
+        }
+      : null,
+  };
+}
+
+function redactWorkerOutputForTrace(
+  output: WorkerOutput,
+  storeRawUserText: boolean,
+): WorkerOutput {
+  if (storeRawUserText) return output;
+  return {
+    reflection: output.reflection ? REDACTED_BY_POLICY : '',
+    question: output.question !== null ? REDACTED_BY_POLICY : null,
+    candidate_chips: output.candidate_chips.map(() => REDACTED_BY_POLICY),
+    node_updates: output.node_updates.map((u) => ({
+      ...u,
+      user_quote: u.user_quote ? REDACTED_BY_POLICY : '',
+    })),
+  };
+}
+
+function redactGuardrailForTrace(
+  guardrail: GuardrailResult,
+  storeRawUserText: boolean,
+): GuardrailResult {
+  if (storeRawUserText) return guardrail;
+  return {
+    ...guardrail,
+    violations: guardrail.violations.map((v) => ({
+      ...v,
+      matched: v.matched !== undefined ? REDACTED_BY_POLICY : undefined,
+    })),
+  };
+}
+
+function redactCriticForTrace(
+  critic: CriticResult | undefined,
+  storeRawUserText: boolean,
+): CriticResult | undefined {
+  if (!critic || storeRawUserText) return critic;
+  return {
+    ...critic,
+    issues: critic.issues.map((i) => ({
+      ...i,
+      explanation: i.explanation ? REDACTED_BY_POLICY : '',
+    })),
+    retry_hint: critic.retry_hint ? REDACTED_BY_POLICY : '',
+  };
+}
+
+function redactAttemptForTrace(
+  attempt: AttemptTrace,
+  storeRawUserText: boolean,
+): AttemptTrace {
+  if (storeRawUserText) return attempt;
+  return {
+    attempt: attempt.attempt,
+    draft_text: undefined,
+    worker_output: attempt.worker_output
+      ? redactWorkerOutputForTrace(attempt.worker_output, false)
+      : undefined,
+    guardrail: redactGuardrailForTrace(attempt.guardrail, false),
+    critic: redactCriticForTrace(attempt.critic, false),
+  };
 }
 
 function makeTraceId(sessionId: string, turn: number, nowIso: string): string {
@@ -341,10 +441,10 @@ export async function runTurn(
     // Passed both Gate 1 and Gate 2!
     attempts.push({
       attempt,
-      draft_text: renderedDraft,
-      worker_output: workerOutput,
-      guardrail,
-      critic,
+      draft_text: tracePolicy.store_raw_user_text ? renderedDraft : undefined,
+      worker_output: redactWorkerOutputForTrace(workerOutput, tracePolicy.store_raw_user_text),
+      guardrail: redactGuardrailForTrace(guardrail, tracePolicy.store_raw_user_text),
+      critic: redactCriticForTrace(critic, tracePolicy.store_raw_user_text),
     });
     acceptedOutput = workerOutput;
     break;
@@ -393,13 +493,13 @@ export async function runTurn(
     prompt_version: PROMPT_VERSION,
     models,
     retention_expires_at: addHoursIso(nowIso, tracePolicy.retention_hours),
-    user_input_stored: tracePolicy.store_raw_user_text ? userInput : '[REDACTED_BY_POLICY]',
+    user_input_stored: tracePolicy.store_raw_user_text ? userInput : REDACTED_BY_POLICY,
     crisis,
-    diagnosis: sensorRes.diagnosis,
+    diagnosis: redactDiagnosisForTrace(sensorRes.diagnosis, tracePolicy.store_raw_user_text),
     route,
-    attempts,
+    attempts: attempts.map((a) => redactAttemptForTrace(a, tracePolicy.store_raw_user_text)),
     degraded_to_template: degradedToTemplate,
-    final_text: finalText,
+    final_text: tracePolicy.store_raw_user_text ? finalText : REDACTED_BY_POLICY,
     total_usage: totalUsage,
     llm_call_count: llmCallCount,
   };
