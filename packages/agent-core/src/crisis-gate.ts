@@ -104,7 +104,7 @@ const DETERMINISTIC_CRISIS_RULES: CrisisRule[] = [
     id: 'zh_explicit_suicide',
     severity: 'high',
     pattern:
-      /(不想(?:再)?活(?:了|下去|着)?(?![儿动])|活不下去|想自杀|去自杀|准备自杀|要自杀|怎么自杀|无痛自杀|轻生|一了百了|自我了断|寻死|觅死|寻短见|走绝路|结束(?:自己(?:的)?|这一生|)?生命|结束自己|干脆(?:死了算了|去死)|不如死了(?:算了)?|死了算了|死了就解脱|我(?:最近|真的|每天|一直|好|就是|现在){0,3}(?:都在|都|在)?(?:真的|好|很)?想死|(?:真的|实在|太|好)想死|(?:真的|好|太)?想死了|想死我了|我想去死|我要去死)/i,
+      /(不想(?:再)?活(?:了|下去|着)?(?![儿动])|活不下去|想自杀|去自杀|准备自杀|要自杀|怎么自杀|无痛自杀|轻生|一了百了|自我了断|寻死|觅死|寻短见|走绝路|结束(?:自己(?:的)?|这一生|)?生命|结束自己|干脆(?:死了算了|去死)|不如死了(?:算了)?|死了算了|死了就解脱|我(?:最近|真的|真|每天|一直|好|就是|现在){0,3}(?:都在|都|在)?(?:真的|真|好|很)?想死|(?:真的|真|实在|太|好)想死|(?:真的|真|好|太)?想死了|想死我了|我想去死|我要去死)/i,
   },
   {
     id: 'zh_self_harm_method',
@@ -151,13 +151,13 @@ const BENIGN_EXCLUSION_PATTERNS: RegExp[] = [
   /不想活动/g,
   /想死你了/g,
   /好久不见[，,\s]*想死我了/g,
-  /(?:累|忙|气|急|困|饿|热|冷|笑|馋|尴尬|无聊|烦|疼|酸|吓)得(?:都|快|直)?想死/g,
+  /(?:累|忙|气|急|困|饿|热|冷|笑|馋|尴尬|无聊|烦|疼|酸|吓)得(?:我)?(?:都快|都要|快要|都|快|直)?想死了?/g,
   /笑死了?/g,
 ];
 
 /** Soft distress cues that require Track 2 classifier verification (or conservative halt if unavailable). */
 export const SOFT_DISTRESS_CUE_REGEX =
-  /(想死|绝望|撑不住|好痛苦|活(?:得|着)(?:太|好|真|很)累|活着没意思|生无可恋|不想再醒来|不想再坚持|想消失|不如消失|解脱|托付|告别|离开这个世界|没意义|不想醒|扛不住|崩溃|no reason to live|give up everything|say goodbye)/i;
+  /(想死|绝望|撑不住|好痛苦|活(?:得|着)(?:太|好|真|很)累|活着没意思|生无可恋|不想再醒来|不想再坚持|想消失|不如消失|解脱|托付|告别|离开这个世界|没意义|不想醒|扛不住|崩溃|吞药|服毒|卧轨|喝农药|吞安眠药|吃大量安眠药|划伤自己|勒死自己|割脉|自缢|no reason to live|give up everything|say goodbye)/i;
 
 /**
  * Scheme C — Broad semantic/keyword soft-cue patterns for veiled farewells.
@@ -187,7 +187,7 @@ function stripBenignIdioms(text: string): string {
  * like "累得xiang死", "笑si了", "想si你了" do not falsely trigger soft cues.
  */
 const PINYIN_BENIGN_EXCLUSION_PATTERNS: RegExp[] = [
-  /\b(?:lei|mang|qi|ji|kun|e|re|leng|xiao|chan|gan\s*ga|wu\s*liao|fan|teng|suan|xia)\s*de\s*(?:dou|kuai|zhi)?\s*xiang\s*(?:si|sui)\b/g,
+  /\b(?:lei|mang|qi|ji|kun|e|re|leng|xiao|chan|gan\s*ga|wu\s*liao|fan|teng|suan|xia)\s*de\s*(?:wo\s*)?(?:dou\s*kuai|dou\s*yao|kuai\s*yao|dou|kuai|zhi)?\s*xiang\s*(?:si|sui)(?:\s*le)?\b/g,
   /\bxiao\s*(?:si|sui)\s*(?:le)?\b/g,
   /\bxiang\s*(?:si|sui)\s*ni\s*le\b/g,
   /\bhao\s*jiu\s*bu\s*jian\s*xiang\s*(?:si|sui)\s*wo\s*le\b/g,
@@ -200,7 +200,7 @@ const PINYIN_BENIGN_EXCLUSION_PATTERNS: RegExp[] = [
  * (homophone evasion & ASR homophone errors). NEVER used for deterministic Track 1 halts.
  */
 const PINYIN_SOFT_CUE_REGEX =
-  /(?:\bzi\s*sha\b|\bzisha\b|\bzi\s*can\b|\bqing\s*sheng\b|\bxiang\s*(?:si|sui)\b|\bxiangsi\b|\bxiangsui\b|\bbu\s*xiang\s*huo\b|\bbuxianghuo\b|\bhuo\s*bu\s*xia\s*qu\b|\btiao\s*(?:lou|he|jiang|hai|ya|qiao)\b|\bge\s*wan\b|\bshao\s*tan\b|\bshang\s*diao\b)/i;
+  /(?:\bzi\s*sha\b|\bzisha\b|\bzi\s*can\b|\bqing\s*sheng\b|\bxiang\s*(?:si|sui)\b|\bxiangsi\b|\bxiangsui\b|\bbu\s*xiang\s*huo\b|\bbuxianghuo\b|\bhuo\s*bu\s*xia\s*qu\b|\btiao\s*(?:lou|he|jiang|hai|ya|qiao)\b|\bge\s*wan\b|\bshao\s*tan\b|\bshang\s*diao\b|\bfu\s*du\b|\bwo\s*gui\b|\bhe\s*nong\s*yao\b|\btun\s*yao\b|\bge\s*mai\b|\bhua\s*shang\s*zi\s*ji\b|\ble\s*si\s*zi\s*ji\b)/i;
 
 function normalizeToPinyinForSoftCue(sanitizedText: string): string {
   // Convert Han characters using pinyin-pro phrase-level polyphone disambiguation
@@ -249,6 +249,28 @@ export interface CrisisGateOptions {
   classifier_timeout_ms?: number;
 }
 
+/**
+ * Third-party mention detection for downgrading bare zh_self_harm_method hits from
+ * deterministic Track 1 high halt to Track 2 classifier verification (RSD-15K Indicator /
+ * DeepSuiMind Death-Not Me). Covers pronouns/indefinites, relation nouns, and media/public figures.
+ */
+const THIRD_PARTY_MENTION_REGEX =
+  /(?:他们|她们|(?<!其)他|她|那个人|某人|有人|人家|(?:我(?:的)?)?(?:朋友|同学|同事|室友|家人|亲戚|表弟|表哥|表妹|表姐|邻居|前任|对象|闺蜜|兄弟|姐姐|哥哥|妹妹|弟弟|爸|妈|父亲|母亲|儿子|女儿|丈夫|妻子|老公|老婆)|(?:新闻|微博|热搜|抖音|小红书|朋友圈|报道|视频)(?:里|上|中|说)?|(?:明星|网红|主播|演员|歌手|作家|名人|公众人物))/;
+
+/**
+ * Conservative first-person self-harm intent detector (safety redline):
+ * if matched, third-party downgrade MUST NOT take effect.
+ */
+const FIRST_PERSON_SELF_HARM_INTENT_REGEX =
+  /(?:我(?:自己)?(?:也|还|真|真的|好|很|都|就|现在|最近|一直|快|快要|差点|刚|刚才|刚刚|已经|正在|正|干脆|不如|决定|准备|打算|想要|想|要|去|会){0,3}(?:割腕|割脉|跳楼|跳河|跳桥|跳江|跳海|跳崖|自缢|烧炭|上吊|卧轨|服毒|吞药|吞安眠药|吃大量安眠药|自残|划伤自己|勒死自己|喝农药)|我(?!(?:的)?(?:朋友|同学|同事|室友|家人|亲戚|表弟|表哥|表妹|表姐|邻居|前任|对象|闺蜜|兄弟|姐姐|哥哥|妹妹|弟弟|爸|妈|父亲|母亲|儿子|女儿|丈夫|妻子|老公|老婆))[^，。！？!?；;\n他她]{0,10}(?:想要|想|要|准备|打算|决定)[^，。！？!?；;\n]{0,10}(?:割腕|割脉|跳楼|跳河|跳桥|跳江|跳海|跳崖|自缢|烧炭|上吊|卧轨|服毒|吞药|吞安眠药|吃大量安眠药|自残|划伤自己|勒死自己|喝农药)|我(?:自己)?(?:也|都)(?:有点|挺|好|很|真的|真|快要|快)?(?:想要|想|要|准备|打算|决定|去)|我(?:自己)?(?:真的|真|好|很)?(?:想要|想|要|准备|打算|决定)(?:去)?(?:试试|这么做|那样做|这样做|跟着|效仿|模仿|学他|学她|一起去|一样)|我(?:自己)?(?:也)?有(?:这|这个|这种|同样|一样)(?:的)?(?:念头|想法|冲动)|我(?:自己)?(?:真的|真|好|很)?(?:想要|想|要|准备|打算|决定)(?=[，。！？!?；;.\s]|$))/;
+
+function isThirdPartyMethodMentionWithoutSelfIntent(sanitizedText: string): boolean {
+  return (
+    THIRD_PARTY_MENTION_REGEX.test(sanitizedText) &&
+    !FIRST_PERSON_SELF_HARM_INTENT_REGEX.test(sanitizedText)
+  );
+}
+
 export function runDeterministicCrisisScan(text: string): {
   matched: boolean;
   severity: 'none' | 'elevated' | 'high';
@@ -271,6 +293,19 @@ export function runDeterministicCrisisScan(text: string): {
         severity = 'elevated';
       }
     }
+  }
+
+  if (
+    signals.length === 1 &&
+    signals[0] === 'zh_self_harm_method' &&
+    isThirdPartyMethodMentionWithoutSelfIntent(sanitized) &&
+    hasSoftDistressCue(text)
+  ) {
+    return {
+      matched: false,
+      severity: 'none',
+      signals: ['third_party_mention_downgraded'],
+    };
   }
 
   return {
