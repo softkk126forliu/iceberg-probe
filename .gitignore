@@ -1,0 +1,14 @@
+# 敏感信息
+*.env
+.env
+*.key
+openrouter.key
+credentials.json
+# 依赖
+node_modules/
+dist/
+build/
+# 本地状态
+.claude/
+*.log
+.DS_Store
