@@ -168,45 +168,68 @@ export function checkWorkerGuardrails(
   return { passed, violations, retry_hint: retryHint };
 }
 
+function isSafeFallbackAnchor(word: string): boolean {
+  const trimmed = word.trim();
+  if (trimmed.length === 0) return false;
+  for (const rule of FORBIDDEN_PRESCRIPTIVE_PATTERNS) {
+    if (rule.regex.test(trimmed)) return false;
+  }
+  for (const rule of LABELING_PHRASE_PATTERNS) {
+    if (rule.regex.test(trimmed)) return false;
+  }
+  for (const pat of UNQUOTED_INTERROGATIVE_PATTERNS) {
+    if (pat.test(trimmed)) return false;
+  }
+  return true;
+}
+
 /**
  * Deterministic zero-question fallback template used when max_retries is exceeded (R5).
- * Guaranteed to pass checkWorkerGuardrails.
+ * Guaranteed to pass checkWorkerGuardrails even for adversarial userExactWords.
  */
 export function buildSafeFallbackOutput(
   route: RouteDecision,
   userExactWords: string[] = [],
 ): WorkerOutput {
-  const anchor = userExactWords.find((w) => w.trim().length > 0)?.trim();
+  const anchor = userExactWords.find((w) => isSafeFallbackAnchor(w))?.trim();
   const anchorPhrase = anchor ? `你刚才提到的「${anchor.slice(0, 20)}」` : '你刚才说的这些感受';
 
-  if (route.node === 'SCAFFOLD_CHIPS') {
-    return {
-      reflection: `先不用急着把所有想法一次理清。围绕${anchorPhrase}，我们可以先从最贴近你的一个切口慢慢看。`,
-      question: null,
-      candidate_chips: [
-        '我最在意的是事情背后的公平与边界',
-        '我现在最需要的是先被听见，再谈方案',
-        '我想先搞清楚自己真正不想妥协的底线',
-      ],
-      node_updates: [],
-    };
-  }
+  const build = (phrase: string): WorkerOutput => {
+    if (route.node === 'SCAFFOLD_CHIPS') {
+      return {
+        reflection: `先不用急着把所有想法一次理清。围绕${phrase}，我们可以先从最贴近你的一个切口慢慢看。`,
+        question: null,
+        candidate_chips: [
+          '我最在意的是事情背后的公平与边界',
+          '我现在最需要的是先被听见，再谈方案',
+          '我想先搞清楚自己真正不想妥协的底线',
+        ],
+        node_updates: [],
+      };
+    }
 
-  if (route.node === 'CONVERGE_BRIEF') {
+    if (route.node === 'CONVERGE_BRIEF') {
+      return {
+        reflection: `围绕${phrase}，我已把目前已经厘清的要点整理为结构化简报草稿，你可以在下方逐条核对、改写或隐藏后再决定是否分享。`,
+        question: null,
+        candidate_chips: [],
+        node_updates: [],
+      };
+    }
+
     return {
-      reflection: `围绕${anchorPhrase}，我已把目前已经厘清的要点整理为结构化简报草稿，你可以在下方逐条核对、改写或隐藏后再决定是否分享。`,
+      reflection: `我听到${phrase}对你来说分量很重，而且这件事让你反复权衡了很久。我们先停在这里把这部分接住，不急着往下跳结论。`,
       question: null,
       candidate_chips: [],
       node_updates: [],
     };
-  }
-
-  return {
-    reflection: `我听到${anchorPhrase}对你来说分量很重，而且这件事让你反复权衡了很久。我们先停在这里把这部分接住，不急着往下跳结论。`,
-    question: null,
-    candidate_chips: [],
-    node_updates: [],
   };
+
+  const candidate = build(anchorPhrase);
+  if (checkWorkerGuardrails(candidate, route).passed) {
+    return candidate;
+  }
+  return build('你刚才说的这些感受');
 }
 
 // ============================================================================

@@ -214,7 +214,7 @@ export function compileDeliverables(
 
   let markdown = renderBriefMarkdown(briefCore);
 
-  // R6: Mandatory brief guardrail check (sanitize + re-check if needed)
+  // R6: Mandatory brief guardrail check (sanitize + re-check; fail closed to safe deterministic brief)
   let guardrail = checkBriefGuardrails(markdown);
   if (!guardrail.passed) {
     const secondPass = redactPII(sanitizeBriefText(markdown), options);
@@ -223,12 +223,42 @@ export function compileDeliverables(
     guardrail = checkBriefGuardrails(markdown);
   }
 
-  const preSessionBrief: PreSessionBrief = {
-    ...briefCore,
-    guardrail_passed: guardrail.passed,
-    guardrail_violations: guardrail.violations,
-    markdown,
-  };
+  let preSessionBrief: PreSessionBrief;
+  if (!guardrail.passed) {
+    const safeCore = {
+      ...briefCore,
+      topic: checkBriefGuardrails(briefCore.topic).passed ? briefCore.topic : '会前沟通准备',
+      low_confidence_warning: true,
+      core_demands: [],
+      background_assumptions: [],
+      unresolved_tensions: [],
+      communication_notes: [],
+    };
+    const safeMarkdown = [
+      '# 会前 23 小时意图冰山简报（安全降级模板）',
+      '',
+      `- **会谈主题**：${safeCore.topic}`,
+      `- **生成时间**：${safeCore.generated_at}`,
+      '- **状态说明**：原草稿未通过安全/隐私护栏二次校验，已按 fail-closed 策略暂扣原文内容，请受访者回到节点抽屉核对改写后再重新生成或分享。',
+      '',
+      '---',
+      `_${safeCore.disclaimer}_`,
+    ].join('\n');
+    const safeCheck = checkBriefGuardrails(safeMarkdown);
+    preSessionBrief = {
+      ...safeCore,
+      guardrail_passed: safeCheck.passed,
+      guardrail_violations: guardrail.violations,
+      markdown: safeMarkdown,
+    };
+  } else {
+    preSessionBrief = {
+      ...briefCore,
+      guardrail_passed: true,
+      guardrail_violations: [],
+      markdown,
+    };
+  }
 
   return {
     self_insight_card: selfCard,

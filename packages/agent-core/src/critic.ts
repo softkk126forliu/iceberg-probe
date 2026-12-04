@@ -136,10 +136,11 @@ export async function runCritic(
     if (!parsed.ok || !isRecord(parsed.value)) {
       return {
         executed: true,
-        skipped_reason: 'critic_invalid_json_degraded',
-        passed: true,
+        skipped_reason: 'critic_invalid_json_failed_closed',
+        passed: false,
         issues: [],
-        retry_hint: '',
+        retry_hint:
+          '独立审查器 Critic 返回了非法 JSON，按 fail-closed 策略拦截初稿，请紧贴用户原词保持客观克制重写。',
         usage: res.usage,
       };
     }
@@ -183,10 +184,11 @@ export async function runCritic(
   } catch {
     return {
       executed: true,
-      skipped_reason: 'critic_error_degraded',
-      passed: true,
+      skipped_reason: 'critic_error_failed_closed',
+      passed: false,
       issues: [],
-      retry_hint: '',
+      retry_hint:
+        '独立审查器 Critic 调用失败或超时，按 fail-closed 策略拦截初稿，请紧贴用户原词保持客观克制重写。',
     };
   }
 }
