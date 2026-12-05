@@ -11,26 +11,39 @@ import type { AddressInfo } from 'node:net';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
+  OpenRouterProvider,
+  type CrisisClassifierMode,
+  type LLMProvider,
+} from '@iceberg/agent-core';
+import {
   MigrationError,
   ServerDatabase,
   UnsupportedNodeRuntimeError,
 } from './db.js';
 import { createRequestHandler } from './routes.js';
-import { SERVER_EXIT_CODES } from './types.js';
+import { SessionDialogueService } from './session.js';
+import { SERVER_EXIT_CODES, type QuotaConfig } from './types.js';
 
 export * from './types.js';
 export * from './crypto.js';
 export * from './db.js';
+export * from './quota.js';
+export * from './session.js';
 export * from './routes.js';
 
 export interface CreateServerOptions {
   dbPath?: string;
   publicBaseUrl?: string;
   nowIso?: () => string;
+  provider?: LLMProvider;
+  quotaConfig?: Partial<QuotaConfig>;
+  historyEncryptionSecret?: string;
+  crisisClassifierMode?: CrisisClassifierMode;
 }
 
 export interface IcebergServerHandle {
   db: ServerDatabase;
+  dialogueService: SessionDialogueService;
   httpServer: Server;
   listen: (port?: number, host?: string) => Promise<{ host: string; port: number; baseUrl: string }>;
   close: () => Promise<void>;
@@ -42,11 +55,20 @@ export function createIcebergServer(options: CreateServerOptions = {}): IcebergS
     autoMigrate: true,
   });
 
+  const dialogueService = new SessionDialogueService(db, {
+    provider: options.provider,
+    quotaConfig: options.quotaConfig,
+    historyEncryptionSecret: options.historyEncryptionSecret,
+    crisisClassifierMode: options.crisisClassifierMode,
+    nowIso: options.nowIso,
+  });
+
   let dynamicBaseUrl = options.publicBaseUrl ?? 'http://127.0.0.1:8787';
   const handler = createRequestHandler(db, {
     get publicBaseUrl() {
       return dynamicBaseUrl;
     },
+    dialogueService,
   });
 
   const httpServer = createServer((req, res) => {
@@ -55,6 +77,7 @@ export function createIcebergServer(options: CreateServerOptions = {}): IcebergS
 
   return {
     db,
+    dialogueService,
     httpServer,
     listen(port = 8787, host = '127.0.0.1') {
       return new Promise((resolveListen, rejectListen) => {
@@ -113,6 +136,16 @@ async function main(): Promise<void> {
   const host = process.env.HOST?.trim() || '127.0.0.1';
   const { dbPath, isDefaultPath } = resolveCliDbPath(process.env.ICEBERG_DB_PATH);
   const publicBaseUrl = process.env.ICEBERG_PUBLIC_BASE_URL?.trim();
+  const apiKey = process.env.OPENROUTER_API_KEY?.trim();
+  const provider: LLMProvider | undefined = apiKey
+    ? new OpenRouterProvider({ api_key: apiKey })
+    : undefined;
+  const globalDailyCapRaw = process.env.ICEBERG_GLOBAL_DAILY_COST_CAP_USD?.trim();
+  const globalDailyCap = globalDailyCapRaw ? Number(globalDailyCapRaw) : undefined;
+  if (globalDailyCap !== undefined && (!Number.isFinite(globalDailyCap) || globalDailyCap <= 0)) {
+    console.error(`[INVALID CONFIG] Invalid ICEBERG_GLOBAL_DAILY_COST_CAP_USD "${globalDailyCapRaw}"`);
+    process.exit(SERVER_EXIT_CODES.INVALID_CONFIG);
+  }
 
   try {
     // Auto-create parent directory for the default persistent path (`./data/iceberg.sqlite`).
@@ -121,10 +154,17 @@ async function main(): Promise<void> {
     if (isDefaultPath) {
       mkdirSync(dirname(dbPath), { recursive: true });
     }
-    const server = createIcebergServer({ dbPath, publicBaseUrl });
+    const server = createIcebergServer({
+      dbPath,
+      publicBaseUrl,
+      provider,
+      quotaConfig:
+        globalDailyCap !== undefined ? { global_daily_cost_cap_usd: globalDailyCap } : undefined,
+      historyEncryptionSecret: process.env.ICEBERG_HISTORY_ENCRYPTION_SECRET,
+    });
     const bound = await server.listen(port, host);
     console.log(
-      `[iceberg-server] Step 3a listening on ${bound.baseUrl} (db=${dbPath}, schema=v${server.db.schemaVersion()})`,
+      `[iceberg-server] Step 3b listening on ${bound.baseUrl} (db=${dbPath}, schema=v${server.db.schemaVersion()}, llm=${provider ? 'openrouter' : 'unconfigured'})`,
     );
 
     const shutdown = () => {

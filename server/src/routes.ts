@@ -22,9 +22,12 @@ import {
   type AuthSuccess,
   type CreateProbeInput,
 } from './db.js';
-import type { FlowMode } from './types.js';
+import { CLOSING_MESSAGES } from './quota.js';
+import { SessionDialogueService } from './session.js';
+import { NON_MEDICAL_DISCLAIMER, type FlowMode } from './types.js';
 
 const MAX_BODY_BYTES = 16 * 1024;
+const MAX_TURN_TEXT_CHARS = 2000;
 
 const FORBIDDEN_INJECTION_KEYS = new Set([
   'id',
@@ -37,7 +40,19 @@ const FORBIDDEN_INJECTION_KEYS = new Set([
   'token_hash',
   'key_hash',
   'status',
+  // Anti-LLM-proxy injection keys (§2.5, §5.1 #5)
+  'system',
+  'system_prompt',
+  'messages',
+  'prompt',
+  'model',
+  'temperature',
+  'role',
+  'provider',
+  'api_key',
 ]);
+
+const TURN_ALLOWED_KEYS = new Set(['text']);
 
 const CREATE_PROBE_ALLOWED_KEYS = new Set([
   'topic',
@@ -290,6 +305,8 @@ function validateCreateProbeBody(
 export interface RouterOptions {
   /** Base URL used when formatting short link URLs (default http://127.0.0.1:8787). */
   publicBaseUrl?: string;
+  /** Optional Step 3b dialogue service; instantiated with default options if omitted. */
+  dialogueService?: SessionDialogueService;
 }
 
 /**
@@ -301,6 +318,7 @@ export function createRequestHandler(
 ): (req: IncomingMessage, res: ServerResponse) => Promise<void> {
   const getBaseUrl = (): string =>
     (options.publicBaseUrl ?? 'http://127.0.0.1:8787').replace(/\/+$/, '');
+  const dialogue = options.dialogueService ?? new SessionDialogueService(db);
 
   function requireInitiatorAuth(
     req: IncomingMessage,
@@ -309,15 +327,17 @@ export function createRequestHandler(
   ): AuthSuccess | null {
     const authHeader =
       typeof req.headers.authorization === 'string' ? req.headers.authorization : undefined;
+    const isRespondentTokenAttempt =
+      typeof authHeader === 'string' && /^Bearer\s+ics_/i.test(authHeader.trim());
     const auth = db.authenticateInitiatorBearer(authHeader);
     if (!auth.ok) {
       db.appendAuditLog({
-        event_type: 'auth_failed',
+        event_type: isRespondentTokenAttempt ? 'unauthorized_access_attempt' : 'auth_failed',
         outcome: 'denied',
         initiator_id: auth.initiator_id ?? null,
         source_ip: ctx.sourceIp,
         user_agent: ctx.userAgent,
-        reason: auth.reason,
+        reason: isRespondentTokenAttempt ? 'respondent_token_on_initiator_endpoint' : auth.reason,
       });
       sendUnauthorized(res);
       return null;
@@ -788,6 +808,322 @@ export function createRequestHandler(
           user_agent: ctx.userAgent,
         });
         sendJson(res, 200, lookup.response);
+        return;
+      }
+
+      // ----------------------------------------------------------------------
+      // POST /api/sessions/:sessionId/turns — Step 3b Dialogue Turn Progression
+      // ----------------------------------------------------------------------
+      const turnMatch = pathname.match(/^\/api\/sessions\/([^/]+)\/turns$/);
+      if (method === 'POST' && turnMatch) {
+        const sessionId = safeDecodeParam(turnMatch[1]!);
+        if (!sessionId) {
+          sendUniformNotFound(res);
+          return;
+        }
+
+        const body = await readJsonObjectBody(req);
+        const keyCheck = checkAllowedBodyKeys(body, TURN_ALLOWED_KEYS);
+        if (!keyCheck.ok) {
+          if (keyCheck.hasForbiddenInjection) {
+            db.appendAuditLog({
+              event_type: 'unauthorized_access_attempt',
+              outcome: 'denied',
+              session_id: sessionId,
+              source_ip: ctx.sourceIp,
+              user_agent: ctx.userAgent,
+              reason: 'forbidden_body_field_injection',
+            });
+          }
+          sendJson(res, 400, {
+            error: 'invalid_request',
+            message: 'Request body contains disallowed or unrecognized fields',
+          });
+          return;
+        }
+
+        if (
+          typeof body.text !== 'string' ||
+          body.text.trim().length === 0 ||
+          body.text.trim().length > MAX_TURN_TEXT_CHARS
+        ) {
+          sendJson(res, 400, {
+            error: 'invalid_request',
+            message: `text must be a non-empty string (<= ${MAX_TURN_TEXT_CHARS} chars)`,
+          });
+          return;
+        }
+
+        const authHeader =
+          typeof req.headers.authorization === 'string' ? req.headers.authorization : undefined;
+        const outcome = await dialogue.processTurn(sessionId, authHeader, body.text.trim());
+
+        if (outcome.kind === 'auth_failed' || outcome.kind === 'not_found') {
+          db.appendAuditLog({
+            event_type: 'session_access_denied',
+            outcome: 'denied',
+            initiator_id: outcome.initiator_id ?? null,
+            probe_id: outcome.probe_id ?? null,
+            session_id: sessionId,
+            source_ip: ctx.sourceIp,
+            user_agent: ctx.userAgent,
+            reason: outcome.reason,
+          });
+          sendUniformNotFound(res);
+          return;
+        }
+
+        if (outcome.kind === 'conflict_in_progress') {
+          db.appendAuditLog({
+            event_type: 'session_access_denied',
+            outcome: 'denied',
+            initiator_id: outcome.initiator_id ?? null,
+            probe_id: outcome.probe_id ?? null,
+            session_id: sessionId,
+            source_ip: ctx.sourceIp,
+            user_agent: ctx.userAgent,
+            reason: 'concurrent_turn_rejected',
+          });
+          sendJson(res, 409, {
+            error: 'turn_in_progress',
+            message: '上一轮回复正在整理中，请稍后再发送。',
+          });
+          return;
+        }
+
+        if (outcome.kind === 'crisis_already_halted') {
+          db.appendAuditLog({
+            event_type: 'session_access_denied',
+            outcome: 'denied',
+            initiator_id: outcome.initiator_id,
+            probe_id: outcome.probe_id,
+            session_id: sessionId,
+            source_ip: ctx.sourceIp,
+            user_agent: ctx.userAgent,
+            reason: 'crisis_halted',
+          });
+          sendJson(res, 409, {
+            error: 'crisis_halted',
+            message: '为了你的安全，本次梳理已暂停，请优先联系下方专业心理援助热线。',
+            hotlines: outcome.hotlines,
+            deliverables: null,
+            disclaimer: NON_MEDICAL_DISCLAIMER,
+          });
+          return;
+        }
+
+        if (outcome.kind === 'already_completed') {
+          db.appendAuditLog({
+            event_type: 'session_access_denied',
+            outcome: 'denied',
+            initiator_id: outcome.initiator_id,
+            probe_id: outcome.probe_id,
+            session_id: sessionId,
+            source_ip: ctx.sourceIp,
+            user_agent: ctx.userAgent,
+            reason: 'session_completed',
+          });
+          sendJson(res, 409, {
+            error: 'session_completed',
+            message: '本次梳理已完成，以下为此前生成的整理结果。',
+            convergence_status: outcome.convergence_status,
+            deliverables: outcome.deliverables,
+            disclaimer: NON_MEDICAL_DISCLAIMER,
+          });
+          return;
+        }
+
+        if (outcome.kind === 'expired') {
+          db.appendAuditLog({
+            event_type: 'session_access_denied',
+            outcome: 'denied',
+            initiator_id: outcome.initiator_id,
+            probe_id: outcome.probe_id,
+            session_id: sessionId,
+            source_ip: ctx.sourceIp,
+            user_agent: ctx.userAgent,
+            reason: outcome.reason,
+          });
+          sendJson(res, 410, {
+            error: 'session_expired',
+            message: CLOSING_MESSAGES.session_expired,
+            convergence_status: outcome.deliverables ? 'unconverged_budget_exhausted' : null,
+            deliverables: outcome.deliverables,
+            disclaimer: NON_MEDICAL_DISCLAIMER,
+          });
+          return;
+        }
+
+        if (outcome.kind === 'service_budget_exhausted') {
+          db.appendAuditLog({
+            event_type: 'session_access_denied',
+            outcome: 'denied',
+            initiator_id: outcome.initiator_id,
+            probe_id: outcome.probe_id,
+            session_id: sessionId,
+            source_ip: ctx.sourceIp,
+            user_agent: ctx.userAgent,
+            reason: outcome.reason,
+          });
+          sendJson(res, 503, {
+            error: 'service_budget_exhausted',
+            message: '服务暂不可用，请稍后再试。',
+          });
+          return;
+        }
+
+        if (outcome.kind === 'provider_unavailable') {
+          db.appendAuditLog({
+            event_type: 'session_access_denied',
+            outcome: 'denied',
+            initiator_id: outcome.initiator_id,
+            probe_id: outcome.probe_id,
+            session_id: sessionId,
+            source_ip: ctx.sourceIp,
+            user_agent: ctx.userAgent,
+            reason: 'provider_unavailable',
+          });
+          sendJson(res, 503, {
+            error: 'llm_provider_unavailable',
+            message: '对话服务暂未就绪，请稍后再试。',
+          });
+          return;
+        }
+
+        db.appendAuditLog({
+          event_type: 'session_access',
+          outcome: 'success',
+          initiator_id: outcome.initiator_id,
+          probe_id: outcome.probe_id,
+          session_id: sessionId,
+          source_ip: ctx.sourceIp,
+          user_agent: ctx.userAgent,
+          reason: outcome.audit_reason,
+        });
+        sendJson(res, 200, outcome.response);
+        return;
+      }
+
+      // ----------------------------------------------------------------------
+      // POST /api/sessions/:sessionId/escape — Immediate Escape Valve (0 LLM)
+      // ----------------------------------------------------------------------
+      const escapeMatch = pathname.match(/^\/api\/sessions\/([^/]+)\/escape$/);
+      if (method === 'POST' && escapeMatch) {
+        const sessionId = safeDecodeParam(escapeMatch[1]!);
+        if (!sessionId) {
+          sendUniformNotFound(res);
+          return;
+        }
+
+        const body = await readJsonObjectBody(req, { allowEmpty: true });
+        const keyCheck = checkAllowedBodyKeys(body, new Set());
+        if (!keyCheck.ok) {
+          if (keyCheck.hasForbiddenInjection) {
+            db.appendAuditLog({
+              event_type: 'unauthorized_access_attempt',
+              outcome: 'denied',
+              session_id: sessionId,
+              source_ip: ctx.sourceIp,
+              user_agent: ctx.userAgent,
+              reason: 'forbidden_body_field_injection',
+            });
+          }
+          sendJson(res, 400, {
+            error: 'invalid_request',
+            message: 'Request body contains disallowed or unrecognized fields',
+          });
+          return;
+        }
+
+        const authHeader =
+          typeof req.headers.authorization === 'string' ? req.headers.authorization : undefined;
+        const outcome = await dialogue.processEscape(sessionId, authHeader);
+
+        if (outcome.kind === 'auth_failed' || outcome.kind === 'not_found') {
+          db.appendAuditLog({
+            event_type: 'session_access_denied',
+            outcome: 'denied',
+            initiator_id: outcome.initiator_id ?? null,
+            probe_id: outcome.probe_id ?? null,
+            session_id: sessionId,
+            source_ip: ctx.sourceIp,
+            user_agent: ctx.userAgent,
+            reason: outcome.reason,
+          });
+          sendUniformNotFound(res);
+          return;
+        }
+
+        if (outcome.kind === 'conflict_in_progress') {
+          db.appendAuditLog({
+            event_type: 'session_access_denied',
+            outcome: 'denied',
+            session_id: sessionId,
+            source_ip: ctx.sourceIp,
+            user_agent: ctx.userAgent,
+            reason: 'concurrent_turn_rejected',
+          });
+          sendJson(res, 409, {
+            error: 'turn_in_progress',
+            message: '上一轮回复正在整理中，请稍后再试。',
+          });
+          return;
+        }
+
+        if (outcome.kind === 'crisis_already_halted') {
+          db.appendAuditLog({
+            event_type: 'session_access_denied',
+            outcome: 'denied',
+            initiator_id: outcome.initiator_id,
+            probe_id: outcome.probe_id,
+            session_id: sessionId,
+            source_ip: ctx.sourceIp,
+            user_agent: ctx.userAgent,
+            reason: 'crisis_halted',
+          });
+          sendJson(res, 409, {
+            error: 'crisis_halted',
+            message: '为了你的安全，本次梳理已暂停，无法生成简报。',
+            hotlines: outcome.hotlines,
+            deliverables: null,
+            disclaimer: NON_MEDICAL_DISCLAIMER,
+          });
+          return;
+        }
+
+        if (outcome.kind === 'already_completed') {
+          sendJson(res, 409, {
+            error: 'session_completed',
+            message: '本次梳理已完成。',
+            convergence_status: outcome.convergence_status,
+            deliverables: outcome.deliverables,
+            disclaimer: NON_MEDICAL_DISCLAIMER,
+          });
+          return;
+        }
+
+        db.appendAuditLog({
+          event_type: 'session_access',
+          outcome: 'success',
+          initiator_id: outcome.initiator_id,
+          probe_id: outcome.probe_id,
+          session_id: sessionId,
+          source_ip: ctx.sourceIp,
+          user_agent: ctx.userAgent,
+          reason: 'escape_converged',
+        });
+        sendJson(res, 200, outcome.response);
+        return;
+      }
+
+      // ----------------------------------------------------------------------
+      // GET /api/usage — Initiator Cost Observability (excludes crisis sessions per R8)
+      // ----------------------------------------------------------------------
+      if (method === 'GET' && pathname === '/api/usage') {
+        const auth = requireInitiatorAuth(req, res, ctx);
+        if (!auth) return;
+        const usage = db.getInitiatorUsageSummary(auth.initiator_id);
+        sendJson(res, 200, { usage });
         return;
       }
 

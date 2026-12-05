@@ -38,6 +38,7 @@ import {
   type RespondentProbeView,
   type RespondentSessionResponse,
   type ShortLinkOwnerView,
+  type UsageAggregateSummary,
 } from './types.js';
 
 // ============================================================================
@@ -616,6 +617,72 @@ export const MIGRATIONS: readonly Migration[] = [
       `);
     },
   },
+  {
+    version: 3,
+    name: '003_step3b_dialogue_state_and_usage',
+    up(db: DatabaseSync): void {
+      db.exec(`
+        CREATE TABLE session_runtime_states (
+          session_id TEXT PRIMARY KEY,
+          probe_id TEXT NOT NULL,
+          initiator_id TEXT NOT NULL,
+          reflection_count INTEGER NOT NULL DEFAULT 0 CHECK (reflection_count >= 0),
+          question_count INTEGER NOT NULL DEFAULT 0 CHECK (question_count >= 0),
+          consecutive_questions INTEGER NOT NULL DEFAULT 0 CHECK (consecutive_questions >= 0),
+          consecutive_de_armor INTEGER NOT NULL DEFAULT 0 CHECK (consecutive_de_armor >= 0),
+          de_armor_latched INTEGER NOT NULL DEFAULT 0 CHECK (de_armor_latched IN (0, 1)),
+          rolling_window_json TEXT NOT NULL DEFAULT '[]',
+          escape_requested INTEGER NOT NULL DEFAULT 0 CHECK (escape_requested IN (0, 1)),
+          derived_depth INTEGER NOT NULL DEFAULT 1 CHECK (derived_depth >= 1 AND derived_depth <= 6),
+          core_b_stable_turns INTEGER NOT NULL DEFAULT 0 CHECK (core_b_stable_turns >= 0),
+          graph_version INTEGER NOT NULL DEFAULT 0 CHECK (graph_version >= 0),
+          last_diagnosis_json TEXT,
+          encrypted_history_ciphertext TEXT,
+          history_expires_at TEXT NOT NULL,
+          history_purge_after TEXT NOT NULL,
+          history_purged_at TEXT,
+          respondent_deliverables_json TEXT,
+          state_version INTEGER NOT NULL DEFAULT 1 CHECK (state_version >= 1),
+          last_active_at TEXT NOT NULL,
+          updated_at TEXT NOT NULL,
+          CHECK (history_purge_after > history_expires_at),
+          FOREIGN KEY (session_id, probe_id, initiator_id)
+            REFERENCES sessions(id, probe_id, initiator_id) ON DELETE CASCADE
+        );
+        CREATE INDEX idx_session_runtime_history_purge ON session_runtime_states(history_purge_after);
+
+        CREATE TABLE llm_usage_logs (
+          id INTEGER PRIMARY KEY AUTOINCREMENT,
+          recorded_at TEXT NOT NULL,
+          usage_day TEXT NOT NULL,
+          session_id TEXT NOT NULL,
+          probe_id TEXT NOT NULL,
+          initiator_id TEXT NOT NULL,
+          turn_number INTEGER NOT NULL CHECK (turn_number >= 0),
+          model_fast TEXT,
+          model_deep TEXT,
+          llm_call_count INTEGER NOT NULL CHECK (llm_call_count >= 0),
+          prompt_tokens INTEGER NOT NULL CHECK (prompt_tokens >= 0),
+          completion_tokens INTEGER NOT NULL CHECK (completion_tokens >= 0),
+          total_tokens INTEGER NOT NULL CHECK (total_tokens >= 0),
+          latency_ms INTEGER NOT NULL CHECK (latency_ms >= 0),
+          estimated_cost_usd REAL NOT NULL CHECK (estimated_cost_usd >= 0),
+          degraded_to_template INTEGER NOT NULL DEFAULT 0 CHECK (degraded_to_template IN (0, 1)),
+          is_crisis_session INTEGER NOT NULL DEFAULT 0 CHECK (is_crisis_session IN (0, 1)),
+          FOREIGN KEY (session_id, probe_id, initiator_id)
+            REFERENCES sessions(id, probe_id, initiator_id) ON DELETE CASCADE
+        );
+        CREATE INDEX idx_llm_usage_day ON llm_usage_logs(usage_day);
+        CREATE INDEX idx_llm_usage_tenant ON llm_usage_logs(initiator_id, probe_id);
+      `);
+    },
+    down(db: DatabaseSync): void {
+      db.exec(`
+        DROP TABLE IF EXISTS llm_usage_logs;
+        DROP TABLE IF EXISTS session_runtime_states;
+      `);
+    },
+  },
 ];
 
 function ensureMigrationsTable(db: DatabaseSync): void {
@@ -1172,6 +1239,106 @@ export type RespondentSessionLookupResult =
       initiator_id?: string;
     };
 
+export interface StoredIcebergNodeRow {
+  node_key: string;
+  node_type: 'surface_A' | 'defense_shell' | 'assumption' | 'tension' | 'core_B';
+  label: string;
+  confidence: number;
+  status: 'draft' | 'confirmed' | 'edited' | 'rejected';
+  source: 'auto_inferred' | 'history_judgment' | 'user_edit';
+  version: number;
+  share_approved: boolean;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface LoadedSessionContext {
+  session_id: string;
+  probe_id: string;
+  initiator_id: string;
+  topic: string;
+  opening_prompt: string;
+  flow_mode: FlowMode;
+  workplace_delegated: boolean;
+  probe_status: string;
+  probe_expires_at: string;
+  max_turns: number;
+  max_tokens: number;
+  phase: 'exploring' | 'converging' | 'completed' | 'crisis_halted';
+  crisis_halted: boolean;
+  turn_count: number;
+  tokens_used: number;
+  approval_status: 'unapproved' | 'pending_pii_review' | 'approved' | 'withheld_crisis';
+  convergence_status: 'converged' | 'escape_requested' | 'unconverged_budget_exhausted' | null;
+  session_expires_at: string;
+  runtime: {
+    reflection_count: number;
+    question_count: number;
+    consecutive_questions: number;
+    consecutive_de_armor: number;
+    de_armor_latched: boolean;
+    rolling_window_json: string;
+    escape_requested: boolean;
+    derived_depth: number;
+    core_b_stable_turns: number;
+    graph_version: number;
+    last_diagnosis_json: string | null;
+    encrypted_history_ciphertext: string | null;
+    respondent_deliverables_json: string | null;
+    state_version: number;
+    last_active_at: string;
+  };
+  nodes: StoredIcebergNodeRow[];
+}
+
+export type LoadSessionContextResult =
+  | { ok: true; context: LoadedSessionContext }
+  | {
+      ok: false;
+      reason: 'missing_token' | 'session_not_found' | 'token_mismatch';
+      probe_id?: string;
+      initiator_id?: string;
+    };
+
+export interface CommitTurnStateInput {
+  session_id: string;
+  probe_id: string;
+  initiator_id: string;
+  expected_state_version: number;
+  phase: 'exploring' | 'converging' | 'completed' | 'crisis_halted';
+  crisis_halted: boolean;
+  turn_count: number;
+  tokens_added: number;
+  approval_status: 'unapproved' | 'pending_pii_review' | 'approved' | 'withheld_crisis';
+  convergence_status: 'converged' | 'escape_requested' | 'unconverged_budget_exhausted' | null;
+  reflection_count: number;
+  question_count: number;
+  consecutive_questions: number;
+  consecutive_de_armor: number;
+  de_armor_latched: boolean;
+  rolling_window_json: string;
+  escape_requested: boolean;
+  derived_depth: number;
+  core_b_stable_turns: number;
+  graph_version: number;
+  last_diagnosis_json: string | null;
+  encrypted_history_ciphertext: string | null;
+  history_retention_hours: number;
+  respondent_deliverables_json: string | null;
+  nodes: StoredIcebergNodeRow[];
+  usage?: {
+    model_fast?: string;
+    model_deep?: string;
+    llm_call_count: number;
+    prompt_tokens: number;
+    completion_tokens: number;
+    total_tokens: number;
+    latency_ms: number;
+    estimated_cost_usd: number;
+    degraded_to_template: boolean;
+  };
+}
+
 export class ServerDatabase {
   private readonly db: DatabaseSync;
   private readonly nowIso: () => string;
@@ -1505,6 +1672,28 @@ export class ServerDatabase {
           now,
         );
 
+      // Initialize Step 3b runtime state snapshot row (if v3 schema is applied)
+      const historyExpiresAt = addHoursIso(now, DEFAULT_SESSION_TTL_HOURS);
+      const historyPurgeAfter = addHoursIso(now, DEFAULT_SESSION_TTL_HOURS + 1);
+      if (getSchemaVersion(this.db) >= 3) {
+        this.db
+          .prepare(
+            `INSERT INTO session_runtime_states (
+              session_id, probe_id, initiator_id, history_expires_at, history_purge_after,
+              last_active_at, updated_at
+            ) VALUES (?, ?, ?, ?, ?, ?, ?)`,
+          )
+          .run(
+            sessionId,
+            row.probe_id,
+            row.initiator_id,
+            historyExpiresAt,
+            historyPurgeAfter,
+            now,
+            now,
+          );
+      }
+
       this.db.exec('COMMIT');
 
       return {
@@ -1560,7 +1749,8 @@ export class ServerDatabase {
     const row = this.db
       .prepare(
         `SELECT s.id AS session_id, s.probe_id, s.initiator_id, s.session_token_hash,
-                s.phase, s.crisis_halted, s.turn_count, s.approval_status, s.expires_at AS session_expires_at,
+                s.phase, s.crisis_halted, s.turn_count, s.approval_status, s.convergence_status,
+                s.expires_at AS session_expires_at,
                 p.topic, p.opening_prompt, p.flow_mode, p.workplace_delegated,
                 p.status AS probe_status, p.max_turns, p.expires_at AS probe_expires_at
            FROM sessions s
@@ -1577,6 +1767,7 @@ export class ServerDatabase {
           crisis_halted: number;
           turn_count: number;
           approval_status: RespondentSessionResponse['approval_status'];
+          convergence_status: RespondentSessionResponse['convergence_status'];
           session_expires_at: string;
           topic: string;
           opening_prompt: string;
@@ -1633,6 +1824,8 @@ export class ServerDatabase {
         phase: row.phase,
         approval_status: row.approval_status,
         turn_count: row.turn_count,
+        max_turns: row.max_turns,
+        convergence_status: row.convergence_status,
         session_expires_at: row.session_expires_at,
         probe: buildRespondentProbeView({
           topic: row.topic,
@@ -1691,5 +1884,413 @@ export class ServerDatabase {
       user_agent: String(r.user_agent),
       reason: String(r.reason),
     }));
+  }
+
+  // ==========================================================================
+  // Step 3b: Session Dialogue Persistence, Cost Accounting & Retention Cleanup
+  // ==========================================================================
+
+  /**
+   * Authenticate respondent Bearer session token (`ics_...`) and load full reconstructable
+   * session state (including expired/completed/crisis_halted sessions so quota/closure handlers
+   * can return respectful graceful responses rather than opaque errors).
+   */
+  loadAuthenticatedSessionContext(
+    sessionId: string,
+    authHeader: string | undefined,
+  ): LoadSessionContextResult {
+    if (!authHeader) return { ok: false, reason: 'missing_token' };
+    const match = authHeader.match(/^Bearer\s+(\S+)$/i);
+    if (!match || !match[1]) return { ok: false, reason: 'missing_token' };
+    const token = match[1].trim();
+    if (!token.startsWith('ics_') || token.length < 24) {
+      return { ok: false, reason: 'token_mismatch' };
+    }
+
+    const digest = sha256Hex(token);
+    const row = this.db
+      .prepare(
+        `SELECT s.id AS session_id, s.probe_id, s.initiator_id, s.session_token_hash,
+                s.phase, s.crisis_halted, s.turn_count, s.tokens_used,
+                s.approval_status, s.convergence_status, s.expires_at AS session_expires_at,
+                s.updated_at AS session_updated_at,
+                p.topic, p.opening_prompt, p.flow_mode, p.workplace_delegated,
+                p.status AS probe_status, p.max_turns, p.max_tokens, p.expires_at AS probe_expires_at,
+                r.reflection_count, r.question_count, r.consecutive_questions, r.consecutive_de_armor,
+                r.de_armor_latched, r.rolling_window_json, r.escape_requested, r.derived_depth,
+                r.core_b_stable_turns, r.graph_version, r.last_diagnosis_json,
+                r.encrypted_history_ciphertext, r.respondent_deliverables_json,
+                r.state_version, r.last_active_at
+           FROM sessions s
+           JOIN probes p ON p.id = s.probe_id AND p.initiator_id = s.initiator_id
+           LEFT JOIN session_runtime_states r
+                  ON r.session_id = s.id AND r.probe_id = s.probe_id AND r.initiator_id = s.initiator_id
+          WHERE s.id = ?`,
+      )
+      .get(sessionId) as Record<string, unknown> | undefined;
+
+    if (!row) {
+      return { ok: false, reason: 'session_not_found' };
+    }
+    if (!safeEqualHex(digest, String(row.session_token_hash))) {
+      return {
+        ok: false,
+        reason: 'token_mismatch',
+        probe_id: String(row.probe_id),
+        initiator_id: String(row.initiator_id),
+      };
+    }
+
+    const nodeRows = this.db
+      .prepare(
+        `SELECT node_key, node_type, label, confidence, status, source, version,
+                share_approved, created_at, updated_at
+           FROM iceberg_nodes
+          WHERE session_id = ? AND probe_id = ? AND initiator_id = ?
+          ORDER BY created_at ASC, node_key ASC`,
+      )
+      .all(
+        String(row.session_id),
+        String(row.probe_id),
+        String(row.initiator_id),
+      ) as Array<Record<string, unknown>>;
+
+    return {
+      ok: true,
+      context: {
+        session_id: String(row.session_id),
+        probe_id: String(row.probe_id),
+        initiator_id: String(row.initiator_id),
+        topic: String(row.topic),
+        opening_prompt: String(row.opening_prompt ?? ''),
+        flow_mode: row.flow_mode as FlowMode,
+        workplace_delegated: Number(row.workplace_delegated) === 1,
+        probe_status: String(row.probe_status),
+        probe_expires_at: String(row.probe_expires_at),
+        max_turns: Number(row.max_turns),
+        max_tokens: Number(row.max_tokens),
+        phase: row.phase as LoadedSessionContext['phase'],
+        crisis_halted: Number(row.crisis_halted) === 1,
+        turn_count: Number(row.turn_count),
+        tokens_used: Number(row.tokens_used),
+        approval_status: row.approval_status as LoadedSessionContext['approval_status'],
+        convergence_status:
+          row.convergence_status === null
+            ? null
+            : (row.convergence_status as LoadedSessionContext['convergence_status']),
+        session_expires_at: String(row.session_expires_at),
+        runtime: {
+          reflection_count: Number(row.reflection_count ?? 0),
+          question_count: Number(row.question_count ?? 0),
+          consecutive_questions: Number(row.consecutive_questions ?? 0),
+          consecutive_de_armor: Number(row.consecutive_de_armor ?? 0),
+          de_armor_latched: Number(row.de_armor_latched ?? 0) === 1,
+          rolling_window_json: String(row.rolling_window_json ?? '[]'),
+          escape_requested: Number(row.escape_requested ?? 0) === 1,
+          derived_depth: Number(row.derived_depth ?? 1),
+          core_b_stable_turns: Number(row.core_b_stable_turns ?? 0),
+          graph_version: Number(row.graph_version ?? 0),
+          last_diagnosis_json:
+            row.last_diagnosis_json === null || row.last_diagnosis_json === undefined
+              ? null
+              : String(row.last_diagnosis_json),
+          encrypted_history_ciphertext:
+            row.encrypted_history_ciphertext === null ||
+            row.encrypted_history_ciphertext === undefined
+              ? null
+              : String(row.encrypted_history_ciphertext),
+          respondent_deliverables_json:
+            row.respondent_deliverables_json === null ||
+            row.respondent_deliverables_json === undefined
+              ? null
+              : String(row.respondent_deliverables_json),
+          state_version: Number(row.state_version ?? 1),
+          last_active_at: String(row.last_active_at ?? row.session_updated_at),
+        },
+        nodes: nodeRows.map((n) => ({
+          node_key: String(n.node_key),
+          node_type: n.node_type as StoredIcebergNodeRow['node_type'],
+          label: String(n.label),
+          confidence: Number(n.confidence),
+          status: n.status as StoredIcebergNodeRow['status'],
+          source: n.source as StoredIcebergNodeRow['source'],
+          version: Number(n.version),
+          share_approved: Number(n.share_approved) === 1,
+          created_at: String(n.created_at),
+          updated_at: String(n.updated_at),
+        })),
+      },
+    };
+  }
+
+  /**
+   * Atomically persist turn state, structural iceberg nodes, usage logs, and — if crisis-halted —
+   * scrub all dialogue/node/deliverable artifacts at the data source (R8).
+   * Enforces optimistic locking via `state_version` inside `BEGIN IMMEDIATE`.
+   */
+  commitSessionTurn(input: CommitTurnStateInput): { committed: boolean; new_tokens_used: number } {
+    const now = this.nowIso();
+    const usageDay = now.slice(0, 10);
+    const historyExpiresAt = addHoursIso(now, input.history_retention_hours);
+    const historyPurgeAfter = addHoursIso(now, input.history_retention_hours + 1);
+
+    this.db.exec('BEGIN IMMEDIATE');
+    try {
+      const updRuntime = this.db
+        .prepare(
+          `UPDATE session_runtime_states
+              SET reflection_count = ?,
+                  question_count = ?,
+                  consecutive_questions = ?,
+                  consecutive_de_armor = ?,
+                  de_armor_latched = ?,
+                  rolling_window_json = ?,
+                  escape_requested = ?,
+                  derived_depth = ?,
+                  core_b_stable_turns = ?,
+                  graph_version = ?,
+                  last_diagnosis_json = ?,
+                  encrypted_history_ciphertext = ?,
+                  history_expires_at = ?,
+                  history_purge_after = ?,
+                  history_purged_at = ?,
+                  respondent_deliverables_json = ?,
+                  state_version = state_version + 1,
+                  last_active_at = ?,
+                  updated_at = ?
+            WHERE session_id = ? AND probe_id = ? AND initiator_id = ? AND state_version = ?`,
+        )
+        .run(
+          input.reflection_count,
+          input.question_count,
+          input.consecutive_questions,
+          input.consecutive_de_armor,
+          input.de_armor_latched ? 1 : 0,
+          input.rolling_window_json,
+          input.escape_requested ? 1 : 0,
+          input.derived_depth,
+          input.core_b_stable_turns,
+          input.graph_version,
+          input.crisis_halted ? null : input.last_diagnosis_json,
+          input.crisis_halted ? null : input.encrypted_history_ciphertext,
+          historyExpiresAt,
+          historyPurgeAfter,
+          input.crisis_halted ? now : null,
+          input.crisis_halted ? null : input.respondent_deliverables_json,
+          now,
+          now,
+          input.session_id,
+          input.probe_id,
+          input.initiator_id,
+          input.expected_state_version,
+        );
+
+      if (updRuntime.changes !== 1) {
+        this.db.exec('ROLLBACK');
+        return { committed: false, new_tokens_used: 0 };
+      }
+
+      this.db
+        .prepare(
+          `UPDATE sessions
+              SET phase = ?,
+                  crisis_halted = ?,
+                  turn_count = ?,
+                  tokens_used = tokens_used + ?,
+                  approval_status = ?,
+                  convergence_status = ?,
+                  approved_brief_json = CASE WHEN ? = 1 THEN NULL ELSE approved_brief_json END,
+                  updated_at = ?
+            WHERE id = ? AND probe_id = ? AND initiator_id = ?`,
+        )
+        .run(
+          input.crisis_halted ? 'crisis_halted' : input.phase,
+          input.crisis_halted ? 1 : 0,
+          input.turn_count,
+          Math.max(0, input.tokens_added),
+          input.crisis_halted ? 'withheld_crisis' : input.approval_status,
+          input.crisis_halted ? null : input.convergence_status,
+          input.crisis_halted ? 1 : 0,
+          now,
+          input.session_id,
+          input.probe_id,
+          input.initiator_id,
+        );
+
+      // Sync structural iceberg nodes — on crisis_halted, wipe ALL nodes at the source (R8)!
+      this.db
+        .prepare(
+          'DELETE FROM iceberg_nodes WHERE session_id = ? AND probe_id = ? AND initiator_id = ?',
+        )
+        .run(input.session_id, input.probe_id, input.initiator_id);
+
+      if (!input.crisis_halted) {
+        const insertNode = this.db.prepare(
+          `INSERT INTO iceberg_nodes (
+            id, session_id, probe_id, initiator_id, node_key, node_type, label,
+            confidence, status, source, version, share_approved, created_at, updated_at
+          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        );
+        for (const n of input.nodes) {
+          insertNode.run(
+            generateResourceId('nod'),
+            input.session_id,
+            input.probe_id,
+            input.initiator_id,
+            n.node_key,
+            n.node_type,
+            n.label,
+            n.confidence,
+            n.status,
+            n.source,
+            n.version,
+            n.share_approved ? 1 : 0,
+            n.created_at,
+            n.updated_at,
+          );
+        }
+      }
+
+      if (input.usage) {
+        this.db
+          .prepare(
+            `INSERT INTO llm_usage_logs (
+              recorded_at, usage_day, session_id, probe_id, initiator_id, turn_number,
+              model_fast, model_deep, llm_call_count, prompt_tokens, completion_tokens,
+              total_tokens, latency_ms, estimated_cost_usd, degraded_to_template, is_crisis_session
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+          )
+          .run(
+            now,
+            usageDay,
+            input.session_id,
+            input.probe_id,
+            input.initiator_id,
+            input.turn_count,
+            input.usage.model_fast ?? null,
+            input.usage.model_deep ?? null,
+            input.usage.llm_call_count,
+            input.usage.prompt_tokens,
+            input.usage.completion_tokens,
+            input.usage.total_tokens,
+            input.usage.latency_ms,
+            input.usage.estimated_cost_usd,
+            input.usage.degraded_to_template ? 1 : 0,
+            input.crisis_halted ? 1 : 0,
+          );
+      }
+
+      // R8: If this session triggered crisis, retroactively exclude ALL prior turns of this session
+      // from initiator-facing usage aggregates (`GET /api/usage`) while preserving them for
+      // operator-level global daily cost protection (`getGlobalDailyUsage`).
+      if (input.crisis_halted) {
+        this.db
+          .prepare(
+            `UPDATE llm_usage_logs
+                SET is_crisis_session = 1
+              WHERE session_id = ? AND probe_id = ? AND initiator_id = ?`,
+          )
+          .run(input.session_id, input.probe_id, input.initiator_id);
+      }
+
+      const sesRow = this.db
+        .prepare('SELECT tokens_used FROM sessions WHERE id = ?')
+        .get(input.session_id) as { tokens_used: number };
+
+      this.db.exec('COMMIT');
+      return { committed: true, new_tokens_used: Number(sesRow.tokens_used) };
+    } catch (err) {
+      try {
+        this.db.exec('ROLLBACK');
+      } catch {
+        // ignore
+      }
+      throw err;
+    }
+  }
+
+  /**
+   * Operator-level global daily usage (UTC day) for the global cost/token circuit breaker.
+   * Includes all real LLM spend so even crisis-spam attacks cannot bypass the global cap.
+   */
+  getGlobalDailyUsage(usageDay: string = this.nowIso().slice(0, 10)): {
+    total_tokens: number;
+    estimated_cost_usd: number;
+    total_llm_calls: number;
+  } {
+    const row = this.db
+      .prepare(
+        `SELECT COALESCE(SUM(total_tokens), 0) AS total_tokens,
+                COALESCE(SUM(estimated_cost_usd), 0) AS estimated_cost_usd,
+                COALESCE(SUM(llm_call_count), 0) AS total_llm_calls
+           FROM llm_usage_logs
+          WHERE usage_day = ?`,
+      )
+      .get(usageDay) as
+      | { total_tokens: number; estimated_cost_usd: number; total_llm_calls: number }
+      | undefined;
+    return {
+      total_tokens: Number(row?.total_tokens ?? 0),
+      estimated_cost_usd: Number((row?.estimated_cost_usd ?? 0).toFixed(6)),
+      total_llm_calls: Number(row?.total_llm_calls ?? 0),
+    };
+  }
+
+  /**
+   * Initiator-scoped usage aggregate — strictly excludes crisis sessions (`is_crisis_session = 0`)
+   * so crisis events NEVER leak even via token/cost statistics (R8).
+   */
+  getInitiatorUsageSummary(initiatorId: string): UsageAggregateSummary {
+    const row = this.db
+      .prepare(
+        `SELECT COUNT(*) AS turns,
+                COALESCE(SUM(llm_call_count), 0) AS calls,
+                COALESCE(SUM(prompt_tokens), 0) AS prompt_tokens,
+                COALESCE(SUM(completion_tokens), 0) AS completion_tokens,
+                COALESCE(SUM(total_tokens), 0) AS total_tokens,
+                COALESCE(SUM(estimated_cost_usd), 0) AS estimated_cost_usd
+           FROM llm_usage_logs
+          WHERE initiator_id = ? AND is_crisis_session = 0`,
+      )
+      .get(initiatorId) as
+      | {
+          turns: number;
+          calls: number;
+          prompt_tokens: number;
+          completion_tokens: number;
+          total_tokens: number;
+          estimated_cost_usd: number;
+        }
+      | undefined;
+
+    return {
+      total_turns_recorded: Number(row?.turns ?? 0),
+      total_llm_calls: Number(row?.calls ?? 0),
+      prompt_tokens: Number(row?.prompt_tokens ?? 0),
+      completion_tokens: Number(row?.completion_tokens ?? 0),
+      total_tokens: Number(row?.total_tokens ?? 0),
+      estimated_cost_usd: Number((row?.estimated_cost_usd ?? 0).toFixed(6)),
+    };
+  }
+
+  /**
+   * Scrub expired encrypted raw dialogue history (§3.1 retention cleanup).
+   * Strictly wipes only `encrypted_history_ciphertext` + `last_diagnosis_json` past `history_purge_after`;
+   * never touches append-only `audit_logs`.
+   */
+  purgeExpiredDialogueHistory(nowOverride?: string): number {
+    const now = nowOverride ?? this.nowIso();
+    const res = this.db
+      .prepare(
+        `UPDATE session_runtime_states
+            SET encrypted_history_ciphertext = NULL,
+                last_diagnosis_json = NULL,
+                history_purged_at = ?,
+                updated_at = ?
+          WHERE history_purge_after <= ?
+            AND encrypted_history_ciphertext IS NOT NULL`,
+      )
+      .run(now, now, now);
+    return Number(res.changes);
   }
 }
