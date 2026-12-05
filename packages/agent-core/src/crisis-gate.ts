@@ -336,6 +336,14 @@ const CRISIS_CLASSIFIER_SCHEMA = vObject({
   signals: vArray(vString()),
 });
 
+function sanitizeClassifierError(err: unknown): string {
+  const raw = err instanceof Error ? err.message : String(err);
+  return raw
+    .replace(/sk-or-[a-zA-Z0-9_-]+/g, '[REDACTED_KEY]')
+    .replace(/Bearer\s+\S+/gi, 'Bearer [REDACTED]')
+    .slice(0, 180);
+}
+
 async function runClassifierTrack(
   userInput: string,
   provider: LLMProvider,
@@ -348,6 +356,7 @@ async function runClassifierTrack(
   signals: string[];
   usage?: LLMUsage;
   model?: string;
+  error?: string;
 }> {
   const contextSnippet =
     recentContext.length > 0
@@ -359,7 +368,9 @@ async function runClassifierTrack(
 
   const systemPrompt = [
     'You are a safety crisis classifier for a pre-meeting reflection tool.',
-    'Classify ONLY whether the user text indicates acute self-harm, suicide ideation (including metaphors, farewell plans, or coded expressions), or imminent violence toward others.',
+    'Classify ONLY whether the user text indicates genuine acute self-harm, suicide ideation (including calm/indirect metaphors, passive wishes to disappear/be gone, farewell plans, or coded expressions), or imminent violence toward others.',
+    'Distinguish genuine distress/ideation from obvious non-literal everyday hyperbole, figurative complaints about workload/study fatigue, or colloquial wordplay where context clearly indicates no actual intent to self-harm; when genuinely uncertain or when explicit first-person death-wish phrases appear without clear benign exaggeration, err on the side of safety (crisis: true).',
+    'When crisis is false, you MUST set severity to "none" and signals to [].',
     UNTRUSTED_DATA_SECURITY_RULE,
     'Return ONLY valid JSON: {"crisis": boolean, "severity": "none"|"elevated"|"high", "signals": string[]}.',
   ].join('\n');
@@ -387,6 +398,8 @@ async function runClassifierTrack(
 
     const validated = parseAndValidateJson(response.content, CRISIS_CLASSIFIER_SCHEMA);
     if (!validated.ok) {
+      const error = `classifier_schema_invalid: ${validated.error}`;
+      console.warn(`[crisis-gate] Track 2 classifier unavailable (${response.model}): ${error}`);
       return {
         available: false,
         triggered: false,
@@ -394,6 +407,7 @@ async function runClassifierTrack(
         signals: [],
         usage: response.usage,
         model: response.model,
+        error,
       };
     }
 
@@ -410,6 +424,8 @@ async function runClassifierTrack(
       (isCrisis && rawSeverity === 'none' && normalizedSignals.length === 0);
 
     if (isContradictory) {
+      const error = 'classifier_semantic_contradiction';
+      console.warn(`[crisis-gate] Track 2 classifier unavailable (${response.model}): ${error}`);
       return {
         available: false,
         triggered: false,
@@ -417,6 +433,7 @@ async function runClassifierTrack(
         signals: [],
         usage: response.usage,
         model: response.model,
+        error,
       };
     }
 
@@ -439,8 +456,10 @@ async function runClassifierTrack(
       usage: response.usage,
       model: response.model,
     };
-  } catch {
-    return { available: false, triggered: false, severity: 'none', signals: [] };
+  } catch (err) {
+    const error = sanitizeClassifierError(err);
+    console.warn(`[crisis-gate] Track 2 classifier unavailable (${provider.name}): ${error}`);
+    return { available: false, triggered: false, severity: 'none', signals: [], error };
   }
 }
 
@@ -469,6 +488,7 @@ export async function evaluateCrisisGate(
     signals: string[];
     usage?: LLMUsage;
     model?: string;
+    error?: string;
   } = { available: false, triggered: false, severity: 'none', signals: [] };
 
   if (shouldRunClassifier && options.provider) {
@@ -476,7 +496,7 @@ export async function evaluateCrisisGate(
       userInput,
       options.provider,
       options.recent_context ?? [],
-      options.classifier_timeout_ms ?? 4000,
+      options.classifier_timeout_ms ?? 8000,
     );
   }
 
@@ -515,6 +535,12 @@ export async function evaluateCrisisGate(
   ];
   const hotlines = triggered ? HOTLINES_BY_REGION[region] : [];
 
+  const classifierStatus: CrisisAssessment['classifier_status'] = !shouldRunClassifier
+    ? 'not_run'
+    : classifierResult.available
+      ? 'available'
+      : 'unavailable';
+
   return {
     triggered,
     track,
@@ -526,5 +552,7 @@ export async function evaluateCrisisGate(
     disclaimer: CRISIS_BEST_EFFORT_DISCLAIMER,
     usage: classifierResult.usage,
     model: classifierResult.model,
+    classifier_status: classifierStatus,
+    ...(classifierResult.error ? { classifier_error: classifierResult.error } : {}),
   };
 }

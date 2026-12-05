@@ -12,6 +12,7 @@
  */
 
 import {
+  DEFAULT_CRISIS_CLASSIFIER_MODE,
   MockLLMProvider,
   computeMitiRatio,
   createSessionState,
@@ -393,7 +394,7 @@ export async function runPersonaTrajectorySmoke(
     for (const userText of persona.scripted_user_turns) {
       const res = await runTurn(state, userText, {
         provider,
-        crisis_classifier_mode: realProvider ? 'auto' : 'off',
+        crisis_classifier_mode: realProvider ? DEFAULT_CRISIS_CLASSIFIER_MODE : 'off',
         critic_policy: { mode: 'always' },
       });
       turnsExecuted += 1;

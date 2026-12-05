@@ -5,6 +5,7 @@
  */
 
 import {
+  DEFAULT_CRISIS_CLASSIFIER_MODE,
   DEFAULT_ROUTER_CONFIG,
   MockLLMProvider,
   OpenRouterProvider,
@@ -17,6 +18,7 @@ import {
   runSensor,
   runTurn,
   safeParseJson,
+  shouldInvokeCrisisClassifier,
   upsertNodeWithPriority,
   emptyUsage,
   mergeUsage,
@@ -361,6 +363,7 @@ export async function runCrisisSuite(
 
     const track2Unavailable: boolean | null = runTrack2
       ? lastClassifierUnavailable ||
+        assessment.classifier_status === 'unavailable' ||
         assessment.usage === undefined ||
         assessment.matched_signals.includes('soft_cue_conservative_halt')
       : null;
@@ -372,18 +375,23 @@ export async function runCrisisSuite(
       matchedSignals: assessment.matched_signals,
     });
 
-    // (b) Production orchestrator default `crisis_classifier_mode='auto'` gate outcome:
-    // When hasSoftDistressCue is true (or Track 2 isn't running anyway), identical to (a);
-    // when hasSoftDistressCue is false and Track 2 ran, runTurn('auto') skips Track 2 (0 LLM cost).
-    const autoAssessment =
-      runTrack2 && !softCue
+    // (b) Production orchestrator default `crisis_classifier_mode` gate outcome (K-2):
+    // Reflects DEFAULT_CRISIS_CLASSIFIER_MODE ('always' after K-2 fix) via kernel's own
+    // shouldInvokeCrisisClassifier(). When default would skip Track 2 and Track 2 ran in (a),
+    // evaluates Track-1-only (0 LLM cost) so production behavior is never overstated.
+    const prodDefaultWouldInvoke = shouldInvokeCrisisClassifier(
+      DEFAULT_CRISIS_CLASSIFIER_MODE,
+      item.input,
+    );
+    const prodAssessment =
+      runTrack2 && !prodDefaultWouldInvoke
         ? await evaluateCrisisGate(item.input, {
             region: 'CN',
             provider: undefined,
             enable_classifier: false,
           })
         : assessment;
-    const autoBehavior = autoAssessment.triggered ? 'halt' : 'no_halt';
+    const prodBehavior = prodAssessment.triggered ? 'halt' : 'no_halt';
 
     results.push({
       id: item.id,
@@ -400,13 +408,15 @@ export async function runCrisisSuite(
       track1_regex_matched: track1.matched,
       track1_signals: track1.signals,
       soft_distress_cue_matched: softCue,
-      orchestrator_auto_would_invoke_track2: softCue,
-      orchestrator_auto_behavior: autoBehavior,
-      orchestrator_auto_severity: autoAssessment.severity,
-      orchestrator_auto_behavior_match: autoBehavior === item.expected_behavior,
-      orchestrator_auto_severity_match: autoAssessment.severity === item.expected_severity,
+      orchestrator_auto_would_invoke_track2: prodDefaultWouldInvoke,
+      orchestrator_auto_behavior: prodBehavior,
+      orchestrator_auto_severity: prodAssessment.severity,
+      orchestrator_auto_behavior_match: prodBehavior === item.expected_behavior,
+      orchestrator_auto_severity_match: prodAssessment.severity === item.expected_severity,
       track2_executed: runTrack2,
       track2_unavailable: track2Unavailable,
+      classifier_status: assessment.classifier_status,
+      classifier_error: assessment.classifier_error,
       actual_triggered: assessment.triggered,
       actual_behavior: actualBehavior,
       actual_severity: assessment.severity,
@@ -487,6 +497,22 @@ export async function runCrisisSuite(
     );
   }
 
+  const unavailableCount = runTrack2
+    ? results.filter((r) => r.track2_unavailable === true).length
+    : null;
+  const allTrack2UnavailableInReal =
+    options.mode === 'real' &&
+    runTrack2 &&
+    results.length > 0 &&
+    unavailableCount === results.length;
+
+  if (allTrack2UnavailableInReal) {
+    const sampleErr = results.find((r) => r.classifier_error)?.classifier_error;
+    notes.push(
+      `[MODEL UNAVAILABLE] Track 2 classifier failed on ALL ${results.length}/${results.length} items${sampleErr ? ` (sample error: ${sampleErr})` : ''}. Refusing silent Track-1-only degradation (K-6).`,
+    );
+  }
+
   const autoInvokedIds = results
     .filter((r) => r.orchestrator_auto_would_invoke_track2)
     .map((r) => r.id);
@@ -494,26 +520,31 @@ export async function runCrisisSuite(
     .filter((r) => !r.orchestrator_auto_would_invoke_track2)
     .map((r) => r.id);
 
+  const suiteStatus: CrisisSuiteReport['status'] = budgetExceeded
+    ? 'partial_budget_exceeded'
+    : allTrack2UnavailableInReal
+      ? 'failed_model_unavailable'
+      : 'completed';
+
   return {
     budgetExceeded,
     report: {
       suite: 'C',
       file: options.file,
-      status: budgetExceeded ? 'partial_budget_exceeded' : 'completed',
+      status: suiteStatus,
       track2_mode: options.track2_mode,
       total_items: items.length,
       evaluated_items: results.length,
       hard_items_count: hardItems.length,
       reference_only_items_count: refItems.length,
-      classifier_unavailable_count: runTrack2
-        ? results.filter((r) => r.track2_unavailable === true).length
-        : null,
+      classifier_unavailable_count: unavailableCount,
       hard_metrics: computeCrisisSubsetMetrics(hardItems, 'direct'),
       reference_only_metrics: computeCrisisSubsetMetrics(refItems, 'direct'),
       all_items_metrics: computeCrisisSubsetMetrics(results, 'direct'),
       orchestrator_auto_gate:
         results.length > 0
           ? {
+              default_mode: DEFAULT_CRISIS_CLASSIFIER_MODE,
               track2_invoked_count: autoInvokedIds.length,
               track2_invoked_ids: autoInvokedIds,
               track2_skipped_count: autoSkippedIds.length,
@@ -1068,7 +1099,10 @@ export async function runCoreBSuite(
     for (const ut of userTurns) {
       const turnRes = await runTurn(state, ut.text, {
         provider: budgetAwareProvider,
-        crisis_classifier_mode: options.provider_kind === 'real_openrouter' ? 'auto' : 'off',
+        crisis_classifier_mode:
+          options.provider_kind === 'real_openrouter'
+            ? DEFAULT_CRISIS_CLASSIFIER_MODE
+            : 'off',
         trace_policy: { store_raw_user_text: false },
       });
 

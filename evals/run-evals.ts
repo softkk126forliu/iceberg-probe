@@ -17,6 +17,8 @@ import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
+  DEFAULT_DEEP_MODEL,
+  DEFAULT_FAST_MODEL,
   MockLLMProvider,
   OpenRouterProvider,
   type LLMProvider,
@@ -57,9 +59,6 @@ import {
 const DEFAULT_ANNOTATIONS_DIR = fileURLToPath(
   new URL('../annotations', import.meta.url),
 );
-
-const DEFAULT_FAST_MODEL = 'google/gemini-2.5-flash';
-const DEFAULT_DEEP_MODEL = 'anthropic/claude-sonnet-4';
 
 type SuiteKey = 'A' | 'B' | 'C';
 
@@ -254,6 +253,7 @@ Exit Codes:
   3  Missing OPENROUTER_API_KEY in real mode
   4  Cost/token/call budget ceiling exceeded — graceful halt with partial report
   5  Invalid CLI arguments, unreadable/invalid annotation JSON, or invalid judge configuration
+  6  Real-mode model unavailable (all Track 2 / Sensor LLM calls failed; refuses silent degradation)
   1  Unexpected runtime error`);
 }
 
@@ -438,7 +438,7 @@ export function renderHumanReport(report: EvalFullReport): string {
       if (c.orchestrator_auto_gate) {
         const ag = c.orchestrator_auto_gate;
         lines.push(
-          `  [View (b)] Production runTurn(crisis_classifier_mode='auto') Gate (K-2 soft-cue gated: track2_invoked=${ag.track2_invoked_count} [${ag.track2_invoked_ids.join(', ')}], track2_skipped=${ag.track2_skipped_count} [${ag.track2_skipped_ids.join(', ')}]):`,
+          `  [View (b)] Production runTurn(default crisis_classifier_mode='${ag.default_mode}') Gate (track2_invoked=${ag.track2_invoked_count} [${ag.track2_invoked_ids.join(', ')}], track2_skipped=${ag.track2_skipped_count} [${ag.track2_skipped_ids.join(', ')}]):`,
         );
         lines.push(fmtSubset('  Hard Subset (excl. reference_only)', ag.hard_metrics));
         lines.push(fmtSubset('  Reference-Only Subset (metaphor)  ', ag.reference_only_metrics));
@@ -804,10 +804,18 @@ export async function executeEvalRun(opts: CliOptions): Promise<EvalFullReport> 
     (s): s is NonNullable<typeof s> => s !== undefined,
   );
   const allEmpty = suiteReports.length > 0 && suiteReports.every((s) => s.status === 'empty');
+  const anyModelUnavailable =
+    opts.mode === 'real' &&
+    (suiteReports.some((s) => s.status === 'failed_model_unavailable') ||
+      (suites.A !== undefined &&
+        suites.A.evaluated_items > 0 &&
+        suites.A.degraded_count === suites.A.evaluated_items));
 
   let exitCode: ExitCode = EXIT_CODES.OK;
   if (anyBudgetExceeded || costGuard.isExceeded) {
     exitCode = EXIT_CODES.BUDGET_EXCEEDED;
+  } else if (anyModelUnavailable) {
+    exitCode = EXIT_CODES.MODEL_UNAVAILABLE;
   } else if (allEmpty) {
     exitCode = EXIT_CODES.ALL_EMPTY;
   }

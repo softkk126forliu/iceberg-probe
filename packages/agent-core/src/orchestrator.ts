@@ -54,17 +54,27 @@ import { runWorker } from './workers.js';
 
 export type CrisisClassifierMode = 'auto' | 'always' | 'off';
 
+/**
+ * Default Track 2 crisis classifier mode (K-2 fix):
+ * Always runs Track 2 on every turn so open-ended metaphorical expressions
+ * without literal soft-cue keywords (e.g. C-02 / C-08) are never bypassed.
+ * Pass `crisis_classifier_mode: 'auto'` explicitly to opt into soft-cue gated cost-saving mode.
+ */
+export const DEFAULT_CRISIS_CLASSIFIER_MODE: CrisisClassifierMode = 'always';
+
 export interface OrchestratorOptions {
   provider: LLMProvider;
   memory_store?: MemoryStore;
   crisis_region?: CrisisRegion;
   /**
    * Controls Track 2 small-model crisis classifier:
-   * - 'auto' (default): invokes Track 2 when soft distress / farewell cues appear (keeps baseline at 3 calls/turn per Section 2.1)
-   * - 'always': invokes Track 2 on every turn
+   * - 'always' (default, K-2 fix): invokes Track 2 on every turn (~$0.0001/turn with default fast_judge)
+   * - 'auto': opt-in cost-saving mode — invokes Track 2 only when soft distress / farewell cues match
    * - 'off': deterministic regex Track 1 only
    */
   crisis_classifier_mode?: CrisisClassifierMode;
+  /** Optional timeout override in ms for Track 2 crisis classifier (default 8000). */
+  crisis_classifier_timeout_ms?: number;
   sensor_options?: SensorOptions;
   router_config?: Partial<RouterConfig>;
   guardrail_config?: Partial<WorkerGuardrailConfig>;
@@ -86,7 +96,7 @@ export interface TurnResult {
   trace: TurnTrace;
 }
 
-function shouldInvokeCrisisClassifier(mode: CrisisClassifierMode, userInput: string): boolean {
+export function shouldInvokeCrisisClassifier(mode: CrisisClassifierMode, userInput: string): boolean {
   if (mode === 'always') return true;
   if (mode === 'off') return false;
   return hasSoftDistressCue(userInput);
@@ -213,7 +223,8 @@ export async function runTurn(
     ...options.trace_policy,
   };
   const maxRetries = clamp(Math.floor(options.max_retries ?? 2), 0, 2);
-  const classifierMode: CrisisClassifierMode = options.crisis_classifier_mode ?? 'auto';
+  const classifierMode: CrisisClassifierMode =
+    options.crisis_classifier_mode ?? DEFAULT_CRISIS_CLASSIFIER_MODE;
 
   let totalUsage: LLMUsage = emptyUsage();
   let llmCallCount = 0;
@@ -263,6 +274,7 @@ export async function runTurn(
     region: options.crisis_region ?? 'CN',
     provider: runClassifier ? options.provider : undefined,
     enable_classifier: runClassifier,
+    classifier_timeout_ms: options.crisis_classifier_timeout_ms ?? 8000,
     recent_context: initialState.history.slice(-3).map((h) => h.text),
   });
   if (runClassifier) {

@@ -121,6 +121,10 @@ export interface CrisisAssessment {
   /** Optional classifier token usage & model when Track 2 executed. */
   usage?: LLMUsage;
   model?: string;
+  /** Track 2 classifier availability status (K-6 observability: distinguishes healthy vs failed Track 2). */
+  classifier_status?: 'not_run' | 'available' | 'unavailable';
+  /** Sanitized, non-secret diagnostic error summary when Track 2 was unavailable. */
+  classifier_error?: string;
 }
 
 // ============================================================================

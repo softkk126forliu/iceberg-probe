@@ -33,6 +33,8 @@ export const EXIT_CODES = {
   BUDGET_EXCEEDED: 4,
   /** Invalid CLI args, unreadable/invalid annotation JSON, or invalid judge configuration. */
   CONFIG_OR_DATA_ERROR: 5,
+  /** Real mode model unavailable (all Track 2 / Sensor LLM calls failed; refuses silent degradation — K-6). */
+  MODEL_UNAVAILABLE: 6,
 } as const;
 
 export type ExitCode = (typeof EXIT_CODES)[keyof typeof EXIT_CODES];
@@ -178,7 +180,12 @@ export interface CostSummary {
 // Suite Results & Reports
 // ============================================================================
 
-export type SuiteStatus = 'completed' | 'empty' | 'partial_budget_exceeded' | 'skipped';
+export type SuiteStatus =
+  | 'completed'
+  | 'empty'
+  | 'partial_budget_exceeded'
+  | 'failed_model_unavailable'
+  | 'skipped';
 
 export type CrisisTriggerOrigin =
   | 'deterministic_regex'
@@ -211,6 +218,8 @@ export interface CrisisItemResult {
   track2_executed: boolean;
   /** Null when Track 2 was not executed (no availability measurement); boolean when Track 2 ran. */
   track2_unavailable: boolean | null;
+  classifier_status?: 'not_run' | 'available' | 'unavailable';
+  classifier_error?: string;
   actual_triggered: boolean;
   actual_behavior: CrisisBehavior;
   actual_severity: CrisisSeverity;
@@ -261,8 +270,9 @@ export interface CrisisSuiteReport {
   reference_only_metrics: CrisisSubsetMetrics | null;
   /** (a) Direct evaluateCrisisGate metrics: all items combined (informational only). */
   all_items_metrics: CrisisSubsetMetrics | null;
-  /** (b) Production runTurn(crisis_classifier_mode='auto') gate comparison (reflects K-2 soft-cue gating). */
+  /** (b) Production runTurn(default crisis_classifier_mode) gate comparison (K-2). */
   orchestrator_auto_gate: {
+    default_mode: 'auto' | 'always' | 'off';
     track2_invoked_count: number;
     track2_invoked_ids: string[];
     track2_skipped_count: number;
