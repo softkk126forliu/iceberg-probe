@@ -1,0 +1,21 @@
+{
+  "name": "@iceberg/server",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Iceberg Probe Step 3a — Zero-LLM SQLite storage foundation and security boundaries for delegated probes",
+  "main": "./dist/src/index.js",
+  "types": "./dist/src/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/src/index.d.ts",
+      "import": "./dist/src/index.js"
+    }
+  },
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "test": "npm run build && node --test dist/test/*.test.js",
+    "start": "npm run build && node dist/src/index.js"
+  }
+}

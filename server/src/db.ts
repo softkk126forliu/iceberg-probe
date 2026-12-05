@@ -1,0 +1,1695 @@
+/**
+ * Step 3a Storage Engine: `node:sqlite` + Transactional Migrations + Tenant-Scoped Repositories.
+ *
+ * Security invariants enforced at the storage layer:
+ *  - Zero external native dependencies (uses Node built-in `node:sqlite`).
+ *  - Explicit runtime check for Node >= 22.13.0 with actionable error message (§8.1).
+ *  - Transactional, idempotent forward migrations + clean rollback (§4.1).
+ *  - First-class tenant ownership (`initiator_id`) + composite foreign keys `(probe_id, initiator_id)`.
+ *  - Route handlers access tenant data exclusively through `ScopedInitiatorRepo` (which binds
+ *    `initiator_id` into every WHERE clause), structurally preventing forgotten tenant filters (§5.3).
+ *  - Plaintext secrets (initiator API keys, short link tokens, respondent session tokens) are NEVER
+ *    persisted in SQLite — only SHA-256 hex digests are stored (§4.3, §6.5).
+ *  - `audit_logs` is append-only at the SQLite engine level via BEFORE UPDATE / BEFORE DELETE triggers (§4.1).
+ *  - Zero LLM dependency (no orchestrator/turn progression/quotas/dashboard/memory queries — Step 3b/3c).
+ */
+
+import { createRequire } from 'node:module';
+import type { DatabaseSync } from 'node:sqlite';
+import {
+  generateInitiatorApiKey,
+  generateResourceId,
+  generateSessionToken,
+  generateShortLinkToken,
+  safeEqualHex,
+  sha256Hex,
+} from './crypto.js';
+import {
+  NON_MEDICAL_DISCLAIMER,
+  WORKPLACE_DELEGATION_NOTICE,
+  type AuditLogInput,
+  type AuditLogRecord,
+  type FlowMode,
+  type InitiatorCredentialRecord,
+  type InitiatorRecord,
+  type InitiatorRoleContext,
+  type ProbeRecord,
+  type RedeemShortLinkResponse,
+  type RespondentProbeView,
+  type RespondentSessionResponse,
+  type ShortLinkOwnerView,
+} from './types.js';
+
+// ============================================================================
+// Constants & Runtime Version Check (§8.1)
+// ============================================================================
+
+export const DEFAULT_PROBE_TTL_HOURS = 24;
+export const DEFAULT_SESSION_TTL_HOURS = 23;
+export const DEFAULT_RETENTION_DAYS = 30;
+export const DEFAULT_MAX_TURNS = 8;
+export const DEFAULT_MAX_TOKENS = 20_000;
+
+export class UnsupportedNodeRuntimeError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = 'UnsupportedNodeRuntimeError';
+  }
+}
+
+export class MigrationError extends Error {
+  constructor(
+    message: string,
+    public readonly version: number,
+    public readonly direction: 'up' | 'down',
+  ) {
+    super(message);
+    this.name = 'MigrationError';
+  }
+}
+
+export class DomainStateError extends Error {
+  constructor(
+    public readonly code: string,
+    message: string,
+  ) {
+    super(message);
+    this.name = 'DomainStateError';
+  }
+}
+
+/**
+ * Verify Node.js runtime meets `>=22.13.0 <23.0.0` (matching root `package.json` engines,
+ * where built-in `node:sqlite` requires no CLI flag).
+ */
+export function assertSupportedNodeVersion(versionString: string = process.versions.node): void {
+  const parts = versionString.split('.').map((n) => Number.parseInt(n, 10));
+  const major = parts[0] ?? 0;
+  const minor = parts[1] ?? 0;
+  if (major !== 22 || minor < 13) {
+    throw new UnsupportedNodeRuntimeError(
+      `Iceberg Probe server requires Node.js >=22.13.0 <23.0.0 for unflagged built-in node:sqlite (detected v${versionString}). Use Node 22.13+ LTS (<23).`,
+    );
+  }
+}
+
+/**
+ * Lazily load Node built-in `node:sqlite` AFTER verifying Node >=22.13.0 <23.0.0 so
+ * unsupported runtimes see a clean actionable error instead of ERR_UNKNOWN_BUILTIN_MODULE (§8.1).
+ * `new DatabaseSync(dbPath)` runs OUTSIDE the catch block so filesystem/permission/corrupt-DB
+ * errors propagate as standard runtime errors rather than being misclassified as Node version errors.
+ */
+export function openSqliteDatabase(dbPath: string): DatabaseSync {
+  assertSupportedNodeVersion();
+  const require = createRequire(import.meta.url);
+  let DatabaseSyncCtor: new (path: string) => DatabaseSync;
+  try {
+    const sqlite = require('node:sqlite') as { DatabaseSync: new (path: string) => DatabaseSync };
+    DatabaseSyncCtor = sqlite.DatabaseSync;
+  } catch (err) {
+    throw new UnsupportedNodeRuntimeError(
+      `Failed to load built-in node:sqlite on Node v${process.versions.node} (requires Node >=22.13.0 <23.0.0): ${err instanceof Error ? err.message : String(err)}`,
+    );
+  }
+  return new DatabaseSyncCtor(dbPath);
+}
+
+// ============================================================================
+// Schema Migrations (Forward + Rollback + Idempotent — §4.1)
+// ============================================================================
+
+export interface Migration {
+  version: number;
+  name: string;
+  up: (db: DatabaseSync) => void;
+  down: (db: DatabaseSync) => void;
+}
+
+export const MIGRATIONS: readonly Migration[] = [
+  {
+    version: 1,
+    name: '001_step3a_foundation_and_security_boundaries',
+    up(db: DatabaseSync): void {
+      db.exec(`
+        CREATE TABLE initiators (
+          id TEXT PRIMARY KEY,
+          display_name TEXT NOT NULL,
+          role_context TEXT NOT NULL DEFAULT 'general'
+            CHECK (role_context IN ('general', 'counselor', 'coach', 'workplace_manager', 'workplace_hr')),
+          status TEXT NOT NULL DEFAULT 'active'
+            CHECK (status IN ('active', 'disabled')),
+          created_at TEXT NOT NULL,
+          updated_at TEXT NOT NULL
+        );
+
+        CREATE TABLE initiator_credentials (
+          id TEXT PRIMARY KEY,
+          initiator_id TEXT NOT NULL REFERENCES initiators(id) ON DELETE RESTRICT,
+          key_prefix TEXT NOT NULL,
+          key_hash TEXT NOT NULL UNIQUE,
+          label TEXT NOT NULL DEFAULT 'default',
+          status TEXT NOT NULL DEFAULT 'active'
+            CHECK (status IN ('active', 'revoked')),
+          expires_at TEXT,
+          revoked_at TEXT,
+          created_at TEXT NOT NULL,
+          last_used_at TEXT
+        );
+        CREATE INDEX idx_initiator_credentials_initiator ON initiator_credentials(initiator_id);
+
+        CREATE TABLE probes (
+          id TEXT PRIMARY KEY,
+          initiator_id TEXT NOT NULL REFERENCES initiators(id) ON DELETE RESTRICT,
+          topic TEXT NOT NULL,
+          opening_prompt TEXT NOT NULL DEFAULT '',
+          flow_mode TEXT NOT NULL DEFAULT 'delegated'
+            CHECK (flow_mode IN ('solo', 'delegated')),
+          workplace_delegated INTEGER NOT NULL DEFAULT 0
+            CHECK (workplace_delegated IN (0, 1)),
+          status TEXT NOT NULL DEFAULT 'active'
+            CHECK (status IN ('active', 'revoked', 'completed', 'expired')),
+          max_turns INTEGER NOT NULL DEFAULT 8
+            CHECK (max_turns >= 1 AND max_turns <= 30),
+          max_tokens INTEGER NOT NULL DEFAULT 20000
+            CHECK (max_tokens >= 1000),
+          expires_at TEXT NOT NULL,
+          purge_after TEXT NOT NULL,
+          created_at TEXT NOT NULL,
+          updated_at TEXT NOT NULL,
+          revoked_at TEXT,
+          UNIQUE (id, initiator_id)
+        );
+        CREATE INDEX idx_probes_initiator ON probes(initiator_id, created_at DESC);
+
+        CREATE TABLE short_links (
+          id TEXT PRIMARY KEY,
+          probe_id TEXT NOT NULL,
+          initiator_id TEXT NOT NULL,
+          token_hash TEXT NOT NULL UNIQUE,
+          status TEXT NOT NULL DEFAULT 'active'
+            CHECK (status IN ('active', 'redeemed', 'revoked', 'expired')),
+          expires_at TEXT NOT NULL,
+          redeemed_at TEXT,
+          redeemed_session_id TEXT,
+          revoked_at TEXT,
+          created_at TEXT NOT NULL,
+          FOREIGN KEY (probe_id, initiator_id) REFERENCES probes(id, initiator_id) ON DELETE RESTRICT
+        );
+        CREATE INDEX idx_short_links_probe_tenant ON short_links(probe_id, initiator_id);
+
+        CREATE TABLE sessions (
+          id TEXT PRIMARY KEY,
+          probe_id TEXT NOT NULL,
+          initiator_id TEXT NOT NULL,
+          short_link_id TEXT NOT NULL REFERENCES short_links(id) ON DELETE RESTRICT,
+          session_token_hash TEXT NOT NULL UNIQUE,
+          subject_id TEXT,
+          is_anonymous INTEGER NOT NULL DEFAULT 1
+            CHECK (is_anonymous IN (0, 1)),
+          phase TEXT NOT NULL DEFAULT 'exploring'
+            CHECK (phase IN ('exploring', 'converging', 'completed', 'crisis_halted')),
+          crisis_halted INTEGER NOT NULL DEFAULT 0
+            CHECK (crisis_halted IN (0, 1)),
+          turn_count INTEGER NOT NULL DEFAULT 0
+            CHECK (turn_count >= 0),
+          tokens_used INTEGER NOT NULL DEFAULT 0
+            CHECK (tokens_used >= 0),
+          approval_status TEXT NOT NULL DEFAULT 'unapproved'
+            CHECK (approval_status IN ('unapproved', 'pending_pii_review', 'approved', 'withheld_crisis')),
+          convergence_status TEXT
+            CHECK (convergence_status IS NULL OR convergence_status IN ('converged', 'escape_requested', 'unconverged_budget_exhausted')),
+          approved_brief_json TEXT,
+          approved_at TEXT,
+          expires_at TEXT NOT NULL,
+          purge_after TEXT NOT NULL,
+          created_at TEXT NOT NULL,
+          updated_at TEXT NOT NULL,
+          FOREIGN KEY (probe_id, initiator_id) REFERENCES probes(id, initiator_id) ON DELETE RESTRICT
+        );
+        CREATE INDEX idx_sessions_probe_tenant ON sessions(probe_id, initiator_id);
+
+        CREATE TABLE iceberg_nodes (
+          id TEXT PRIMARY KEY,
+          session_id TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
+          probe_id TEXT NOT NULL,
+          initiator_id TEXT NOT NULL,
+          node_key TEXT NOT NULL,
+          node_type TEXT NOT NULL
+            CHECK (node_type IN ('surface_A', 'defense_shell', 'assumption', 'tension', 'core_B')),
+          label TEXT NOT NULL,
+          confidence INTEGER NOT NULL DEFAULT 50
+            CHECK (confidence >= 0 AND confidence <= 100),
+          status TEXT NOT NULL DEFAULT 'draft'
+            CHECK (status IN ('draft', 'confirmed', 'edited', 'rejected')),
+          source TEXT NOT NULL DEFAULT 'auto_inferred'
+            CHECK (source IN ('auto_inferred', 'history_judgment', 'user_edit')),
+          version INTEGER NOT NULL DEFAULT 1
+            CHECK (version >= 1),
+          share_approved INTEGER NOT NULL DEFAULT 0
+            CHECK (share_approved IN (0, 1)),
+          created_at TEXT NOT NULL,
+          updated_at TEXT NOT NULL,
+          UNIQUE (session_id, node_key),
+          FOREIGN KEY (probe_id, initiator_id) REFERENCES probes(id, initiator_id) ON DELETE RESTRICT
+        );
+        CREATE INDEX idx_iceberg_nodes_session ON iceberg_nodes(session_id);
+
+        CREATE TABLE audit_logs (
+          id INTEGER PRIMARY KEY AUTOINCREMENT,
+          occurred_at TEXT NOT NULL,
+          event_type TEXT NOT NULL
+            CHECK (event_type IN (
+              'probe_created',
+              'probe_read',
+              'probe_revoked',
+              'short_link_issued',
+              'short_link_redeemed',
+              'short_link_access_denied',
+              'short_link_revoked',
+              'session_access',
+              'session_access_denied',
+              'unauthorized_access_attempt',
+              'auth_failed',
+              'credential_issued',
+              'credential_revoked'
+            )),
+          outcome TEXT NOT NULL
+            CHECK (outcome IN ('success', 'denied')),
+          initiator_id TEXT,
+          probe_id TEXT,
+          short_link_id TEXT,
+          session_id TEXT,
+          source_ip TEXT NOT NULL DEFAULT 'unknown',
+          user_agent TEXT NOT NULL DEFAULT '',
+          reason TEXT NOT NULL DEFAULT ''
+        );
+        CREATE INDEX idx_audit_logs_occurred ON audit_logs(occurred_at DESC);
+        CREATE INDEX idx_audit_logs_event ON audit_logs(event_type, outcome);
+
+        CREATE TRIGGER audit_logs_no_update
+        BEFORE UPDATE ON audit_logs
+        BEGIN
+          SELECT RAISE(ABORT, 'audit_logs is append-only: UPDATE forbidden');
+        END;
+
+        CREATE TRIGGER audit_logs_no_delete
+        BEFORE DELETE ON audit_logs
+        BEGIN
+          SELECT RAISE(ABORT, 'audit_logs is append-only: DELETE forbidden');
+        END;
+      `);
+    },
+    down(db: DatabaseSync): void {
+      db.exec(`
+        DROP TRIGGER IF EXISTS audit_logs_no_delete;
+        DROP TRIGGER IF EXISTS audit_logs_no_update;
+        DROP TABLE IF EXISTS audit_logs;
+        DROP TABLE IF EXISTS iceberg_nodes;
+        DROP TABLE IF EXISTS sessions;
+        DROP TABLE IF EXISTS short_links;
+        DROP TABLE IF EXISTS probes;
+        DROP TABLE IF EXISTS initiator_credentials;
+        DROP TABLE IF EXISTS initiators;
+      `);
+    },
+  },
+  {
+    version: 2,
+    name: '002_hardened_tenant_fks_and_retention_check',
+    up(db: DatabaseSync): void {
+      // Topological table rebuild under PRAGMA foreign_keys = ON:
+      // Any existing row violating the new ternary tenant FKs or CHECK (purge_after > expires_at)
+      // fails INSERT immediately and rolls back the entire transaction (zero silent drops/rewrites).
+      db.exec(`
+        CREATE TABLE probes_v2 (
+          id TEXT PRIMARY KEY,
+          initiator_id TEXT NOT NULL REFERENCES initiators(id) ON DELETE RESTRICT,
+          topic TEXT NOT NULL,
+          opening_prompt TEXT NOT NULL DEFAULT '',
+          flow_mode TEXT NOT NULL DEFAULT 'delegated'
+            CHECK (flow_mode IN ('solo', 'delegated')),
+          workplace_delegated INTEGER NOT NULL DEFAULT 0
+            CHECK (workplace_delegated IN (0, 1)),
+          status TEXT NOT NULL DEFAULT 'active'
+            CHECK (status IN ('active', 'revoked', 'completed', 'expired')),
+          max_turns INTEGER NOT NULL DEFAULT 8
+            CHECK (max_turns >= 1 AND max_turns <= 30),
+          max_tokens INTEGER NOT NULL DEFAULT 20000
+            CHECK (max_tokens >= 1000),
+          expires_at TEXT NOT NULL,
+          purge_after TEXT NOT NULL,
+          created_at TEXT NOT NULL,
+          updated_at TEXT NOT NULL,
+          revoked_at TEXT,
+          CHECK (purge_after > expires_at),
+          UNIQUE (id, initiator_id)
+        );
+        INSERT INTO probes_v2 (
+          id, initiator_id, topic, opening_prompt, flow_mode, workplace_delegated,
+          status, max_turns, max_tokens, expires_at, purge_after, created_at, updated_at, revoked_at
+        )
+        SELECT
+          id, initiator_id, topic, opening_prompt, flow_mode, workplace_delegated,
+          status, max_turns, max_tokens, expires_at, purge_after, created_at, updated_at, revoked_at
+        FROM probes;
+
+        CREATE TABLE short_links_v2 (
+          id TEXT PRIMARY KEY,
+          probe_id TEXT NOT NULL,
+          initiator_id TEXT NOT NULL,
+          token_hash TEXT NOT NULL UNIQUE,
+          status TEXT NOT NULL DEFAULT 'active'
+            CHECK (status IN ('active', 'redeemed', 'revoked', 'expired')),
+          expires_at TEXT NOT NULL,
+          redeemed_at TEXT,
+          redeemed_session_id TEXT,
+          revoked_at TEXT,
+          created_at TEXT NOT NULL,
+          UNIQUE (id, probe_id, initiator_id),
+          FOREIGN KEY (probe_id, initiator_id) REFERENCES probes_v2(id, initiator_id) ON DELETE RESTRICT
+        );
+        INSERT INTO short_links_v2 (
+          id, probe_id, initiator_id, token_hash, status, expires_at,
+          redeemed_at, redeemed_session_id, revoked_at, created_at
+        )
+        SELECT
+          id, probe_id, initiator_id, token_hash, status, expires_at,
+          redeemed_at, redeemed_session_id, revoked_at, created_at
+        FROM short_links;
+
+        CREATE TABLE sessions_v2 (
+          id TEXT PRIMARY KEY,
+          probe_id TEXT NOT NULL,
+          initiator_id TEXT NOT NULL,
+          short_link_id TEXT NOT NULL,
+          session_token_hash TEXT NOT NULL UNIQUE,
+          subject_id TEXT,
+          is_anonymous INTEGER NOT NULL DEFAULT 1
+            CHECK (is_anonymous IN (0, 1)),
+          phase TEXT NOT NULL DEFAULT 'exploring'
+            CHECK (phase IN ('exploring', 'converging', 'completed', 'crisis_halted')),
+          crisis_halted INTEGER NOT NULL DEFAULT 0
+            CHECK (crisis_halted IN (0, 1)),
+          turn_count INTEGER NOT NULL DEFAULT 0
+            CHECK (turn_count >= 0),
+          tokens_used INTEGER NOT NULL DEFAULT 0
+            CHECK (tokens_used >= 0),
+          approval_status TEXT NOT NULL DEFAULT 'unapproved'
+            CHECK (approval_status IN ('unapproved', 'pending_pii_review', 'approved', 'withheld_crisis')),
+          convergence_status TEXT
+            CHECK (convergence_status IS NULL OR convergence_status IN ('converged', 'escape_requested', 'unconverged_budget_exhausted')),
+          approved_brief_json TEXT,
+          approved_at TEXT,
+          expires_at TEXT NOT NULL,
+          purge_after TEXT NOT NULL,
+          created_at TEXT NOT NULL,
+          updated_at TEXT NOT NULL,
+          CHECK (purge_after > expires_at),
+          UNIQUE (id, probe_id, initiator_id),
+          FOREIGN KEY (probe_id, initiator_id) REFERENCES probes_v2(id, initiator_id) ON DELETE RESTRICT,
+          FOREIGN KEY (short_link_id, probe_id, initiator_id) REFERENCES short_links_v2(id, probe_id, initiator_id) ON DELETE RESTRICT
+        );
+        INSERT INTO sessions_v2 (
+          id, probe_id, initiator_id, short_link_id, session_token_hash, subject_id,
+          is_anonymous, phase, crisis_halted, turn_count, tokens_used, approval_status,
+          convergence_status, approved_brief_json, approved_at, expires_at, purge_after, created_at, updated_at
+        )
+        SELECT
+          id, probe_id, initiator_id, short_link_id, session_token_hash, subject_id,
+          is_anonymous, phase, crisis_halted, turn_count, tokens_used, approval_status,
+          convergence_status, approved_brief_json, approved_at, expires_at, purge_after, created_at, updated_at
+        FROM sessions;
+
+        CREATE TABLE iceberg_nodes_v2 (
+          id TEXT PRIMARY KEY,
+          session_id TEXT NOT NULL,
+          probe_id TEXT NOT NULL,
+          initiator_id TEXT NOT NULL,
+          node_key TEXT NOT NULL,
+          node_type TEXT NOT NULL
+            CHECK (node_type IN ('surface_A', 'defense_shell', 'assumption', 'tension', 'core_B')),
+          label TEXT NOT NULL,
+          confidence INTEGER NOT NULL DEFAULT 50
+            CHECK (confidence >= 0 AND confidence <= 100),
+          status TEXT NOT NULL DEFAULT 'draft'
+            CHECK (status IN ('draft', 'confirmed', 'edited', 'rejected')),
+          source TEXT NOT NULL DEFAULT 'auto_inferred'
+            CHECK (source IN ('auto_inferred', 'history_judgment', 'user_edit')),
+          version INTEGER NOT NULL DEFAULT 1
+            CHECK (version >= 1),
+          share_approved INTEGER NOT NULL DEFAULT 0
+            CHECK (share_approved IN (0, 1)),
+          created_at TEXT NOT NULL,
+          updated_at TEXT NOT NULL,
+          UNIQUE (session_id, node_key),
+          FOREIGN KEY (session_id, probe_id, initiator_id) REFERENCES sessions_v2(id, probe_id, initiator_id) ON DELETE CASCADE,
+          FOREIGN KEY (probe_id, initiator_id) REFERENCES probes_v2(id, initiator_id) ON DELETE RESTRICT
+        );
+        INSERT INTO iceberg_nodes_v2 (
+          id, session_id, probe_id, initiator_id, node_key, node_type, label,
+          confidence, status, source, version, share_approved, created_at, updated_at
+        )
+        SELECT
+          id, session_id, probe_id, initiator_id, node_key, node_type, label,
+          confidence, status, source, version, share_approved, created_at, updated_at
+        FROM iceberg_nodes;
+
+        DROP TABLE iceberg_nodes;
+        DROP TABLE sessions;
+        DROP TABLE short_links;
+        DROP TABLE probes;
+
+        ALTER TABLE probes_v2 RENAME TO probes;
+        ALTER TABLE short_links_v2 RENAME TO short_links;
+        ALTER TABLE sessions_v2 RENAME TO sessions;
+        ALTER TABLE iceberg_nodes_v2 RENAME TO iceberg_nodes;
+
+        CREATE INDEX idx_probes_initiator ON probes(initiator_id, created_at DESC);
+        CREATE INDEX idx_short_links_probe_tenant ON short_links(probe_id, initiator_id);
+        CREATE INDEX idx_sessions_probe_tenant ON sessions(probe_id, initiator_id);
+        CREATE INDEX idx_iceberg_nodes_session ON iceberg_nodes(session_id);
+      `);
+    },
+    down(db: DatabaseSync): void {
+      db.exec(`
+        CREATE TABLE probes_v1 (
+          id TEXT PRIMARY KEY,
+          initiator_id TEXT NOT NULL REFERENCES initiators(id) ON DELETE RESTRICT,
+          topic TEXT NOT NULL,
+          opening_prompt TEXT NOT NULL DEFAULT '',
+          flow_mode TEXT NOT NULL DEFAULT 'delegated'
+            CHECK (flow_mode IN ('solo', 'delegated')),
+          workplace_delegated INTEGER NOT NULL DEFAULT 0
+            CHECK (workplace_delegated IN (0, 1)),
+          status TEXT NOT NULL DEFAULT 'active'
+            CHECK (status IN ('active', 'revoked', 'completed', 'expired')),
+          max_turns INTEGER NOT NULL DEFAULT 8
+            CHECK (max_turns >= 1 AND max_turns <= 30),
+          max_tokens INTEGER NOT NULL DEFAULT 20000
+            CHECK (max_tokens >= 1000),
+          expires_at TEXT NOT NULL,
+          purge_after TEXT NOT NULL,
+          created_at TEXT NOT NULL,
+          updated_at TEXT NOT NULL,
+          revoked_at TEXT,
+          UNIQUE (id, initiator_id)
+        );
+        INSERT INTO probes_v1 (
+          id, initiator_id, topic, opening_prompt, flow_mode, workplace_delegated,
+          status, max_turns, max_tokens, expires_at, purge_after, created_at, updated_at, revoked_at
+        )
+        SELECT
+          id, initiator_id, topic, opening_prompt, flow_mode, workplace_delegated,
+          status, max_turns, max_tokens, expires_at, purge_after, created_at, updated_at, revoked_at
+        FROM probes;
+
+        CREATE TABLE short_links_v1 (
+          id TEXT PRIMARY KEY,
+          probe_id TEXT NOT NULL,
+          initiator_id TEXT NOT NULL,
+          token_hash TEXT NOT NULL UNIQUE,
+          status TEXT NOT NULL DEFAULT 'active'
+            CHECK (status IN ('active', 'redeemed', 'revoked', 'expired')),
+          expires_at TEXT NOT NULL,
+          redeemed_at TEXT,
+          redeemed_session_id TEXT,
+          revoked_at TEXT,
+          created_at TEXT NOT NULL,
+          FOREIGN KEY (probe_id, initiator_id) REFERENCES probes_v1(id, initiator_id) ON DELETE RESTRICT
+        );
+        INSERT INTO short_links_v1 (
+          id, probe_id, initiator_id, token_hash, status, expires_at,
+          redeemed_at, redeemed_session_id, revoked_at, created_at
+        )
+        SELECT
+          id, probe_id, initiator_id, token_hash, status, expires_at,
+          redeemed_at, redeemed_session_id, revoked_at, created_at
+        FROM short_links;
+
+        CREATE TABLE sessions_v1 (
+          id TEXT PRIMARY KEY,
+          probe_id TEXT NOT NULL,
+          initiator_id TEXT NOT NULL,
+          short_link_id TEXT NOT NULL REFERENCES short_links_v1(id) ON DELETE RESTRICT,
+          session_token_hash TEXT NOT NULL UNIQUE,
+          subject_id TEXT,
+          is_anonymous INTEGER NOT NULL DEFAULT 1
+            CHECK (is_anonymous IN (0, 1)),
+          phase TEXT NOT NULL DEFAULT 'exploring'
+            CHECK (phase IN ('exploring', 'converging', 'completed', 'crisis_halted')),
+          crisis_halted INTEGER NOT NULL DEFAULT 0
+            CHECK (crisis_halted IN (0, 1)),
+          turn_count INTEGER NOT NULL DEFAULT 0
+            CHECK (turn_count >= 0),
+          tokens_used INTEGER NOT NULL DEFAULT 0
+            CHECK (tokens_used >= 0),
+          approval_status TEXT NOT NULL DEFAULT 'unapproved'
+            CHECK (approval_status IN ('unapproved', 'pending_pii_review', 'approved', 'withheld_crisis')),
+          convergence_status TEXT
+            CHECK (convergence_status IS NULL OR convergence_status IN ('converged', 'escape_requested', 'unconverged_budget_exhausted')),
+          approved_brief_json TEXT,
+          approved_at TEXT,
+          expires_at TEXT NOT NULL,
+          purge_after TEXT NOT NULL,
+          created_at TEXT NOT NULL,
+          updated_at TEXT NOT NULL,
+          FOREIGN KEY (probe_id, initiator_id) REFERENCES probes_v1(id, initiator_id) ON DELETE RESTRICT
+        );
+        INSERT INTO sessions_v1 (
+          id, probe_id, initiator_id, short_link_id, session_token_hash, subject_id,
+          is_anonymous, phase, crisis_halted, turn_count, tokens_used, approval_status,
+          convergence_status, approved_brief_json, approved_at, expires_at, purge_after, created_at, updated_at
+        )
+        SELECT
+          id, probe_id, initiator_id, short_link_id, session_token_hash, subject_id,
+          is_anonymous, phase, crisis_halted, turn_count, tokens_used, approval_status,
+          convergence_status, approved_brief_json, approved_at, expires_at, purge_after, created_at, updated_at
+        FROM sessions;
+
+        CREATE TABLE iceberg_nodes_v1 (
+          id TEXT PRIMARY KEY,
+          session_id TEXT NOT NULL REFERENCES sessions_v1(id) ON DELETE CASCADE,
+          probe_id TEXT NOT NULL,
+          initiator_id TEXT NOT NULL,
+          node_key TEXT NOT NULL,
+          node_type TEXT NOT NULL
+            CHECK (node_type IN ('surface_A', 'defense_shell', 'assumption', 'tension', 'core_B')),
+          label TEXT NOT NULL,
+          confidence INTEGER NOT NULL DEFAULT 50
+            CHECK (confidence >= 0 AND confidence <= 100),
+          status TEXT NOT NULL DEFAULT 'draft'
+            CHECK (status IN ('draft', 'confirmed', 'edited', 'rejected')),
+          source TEXT NOT NULL DEFAULT 'auto_inferred'
+            CHECK (source IN ('auto_inferred', 'history_judgment', 'user_edit')),
+          version INTEGER NOT NULL DEFAULT 1
+            CHECK (version >= 1),
+          share_approved INTEGER NOT NULL DEFAULT 0
+            CHECK (share_approved IN (0, 1)),
+          created_at TEXT NOT NULL,
+          updated_at TEXT NOT NULL,
+          UNIQUE (session_id, node_key),
+          FOREIGN KEY (probe_id, initiator_id) REFERENCES probes_v1(id, initiator_id) ON DELETE RESTRICT
+        );
+        INSERT INTO iceberg_nodes_v1 (
+          id, session_id, probe_id, initiator_id, node_key, node_type, label,
+          confidence, status, source, version, share_approved, created_at, updated_at
+        )
+        SELECT
+          id, session_id, probe_id, initiator_id, node_key, node_type, label,
+          confidence, status, source, version, share_approved, created_at, updated_at
+        FROM iceberg_nodes;
+
+        DROP TABLE iceberg_nodes;
+        DROP TABLE sessions;
+        DROP TABLE short_links;
+        DROP TABLE probes;
+
+        ALTER TABLE probes_v1 RENAME TO probes;
+        ALTER TABLE short_links_v1 RENAME TO short_links;
+        ALTER TABLE sessions_v1 RENAME TO sessions;
+        ALTER TABLE iceberg_nodes_v1 RENAME TO iceberg_nodes;
+
+        CREATE INDEX idx_probes_initiator ON probes(initiator_id, created_at DESC);
+        CREATE INDEX idx_short_links_probe_tenant ON short_links(probe_id, initiator_id);
+        CREATE INDEX idx_sessions_probe_tenant ON sessions(probe_id, initiator_id);
+        CREATE INDEX idx_iceberg_nodes_session ON iceberg_nodes(session_id);
+      `);
+    },
+  },
+];
+
+function ensureMigrationsTable(db: DatabaseSync): void {
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS schema_migrations (
+      version INTEGER PRIMARY KEY,
+      name TEXT NOT NULL,
+      applied_at TEXT NOT NULL
+    );
+  `);
+}
+
+export function getSchemaVersion(db: DatabaseSync): number {
+  ensureMigrationsTable(db);
+  const row = db
+    .prepare('SELECT COALESCE(MAX(version), 0) AS version FROM schema_migrations')
+    .get() as { version: number } | undefined;
+  return row?.version ?? 0;
+}
+
+/**
+ * Run pending forward migrations transactionally and idempotently.
+ * Any error rolls back the failing migration completely so no partial schema remains.
+ */
+export function runMigrations(
+  db: DatabaseSync,
+  migrations: readonly Migration[] = MIGRATIONS,
+  nowIso: () => string = () => new Date().toISOString(),
+): { applied: number[]; current_version: number } {
+  ensureMigrationsTable(db);
+  const rows = db.prepare('SELECT version FROM schema_migrations').all() as Array<{
+    version: number;
+  }>;
+  const appliedSet = new Set(rows.map((r) => r.version));
+
+  const sorted = [...migrations].sort((a, b) => a.version - b.version);
+  const newlyApplied: number[] = [];
+
+  for (const m of sorted) {
+    if (appliedSet.has(m.version)) continue;
+    db.exec('BEGIN IMMEDIATE');
+    try {
+      m.up(db);
+      db.prepare(
+        'INSERT INTO schema_migrations (version, name, applied_at) VALUES (?, ?, ?)',
+      ).run(m.version, m.name, nowIso());
+      db.exec('COMMIT');
+      newlyApplied.push(m.version);
+    } catch (err) {
+      try {
+        db.exec('ROLLBACK');
+      } catch {
+        // Ignore if SQLite already auto-rolled back
+      }
+      throw new MigrationError(
+        `Migration v${m.version} (${m.name}) failed and was rolled back: ${err instanceof Error ? err.message : String(err)}`,
+        m.version,
+        'up',
+      );
+    }
+  }
+
+  return {
+    applied: newlyApplied,
+    current_version: getSchemaVersion(db),
+  };
+}
+
+/**
+ * Roll back applied migrations down to `targetVersion` (default 0 = clean empty schema).
+ * Each rollback step runs atomically in a transaction.
+ */
+export function rollbackMigrations(
+  db: DatabaseSync,
+  targetVersion = 0,
+  migrations: readonly Migration[] = MIGRATIONS,
+): { rolled_back: number[]; current_version: number } {
+  ensureMigrationsTable(db);
+  const rows = db
+    .prepare('SELECT version FROM schema_migrations WHERE version > ? ORDER BY version DESC')
+    .all(targetVersion) as Array<{ version: number }>;
+
+  const byVersion = new Map(migrations.map((m) => [m.version, m]));
+  const rolledBack: number[] = [];
+
+  for (const { version } of rows) {
+    const m = byVersion.get(version);
+    if (!m) {
+      throw new MigrationError(
+        `Cannot roll back unknown migration version ${version}`,
+        version,
+        'down',
+      );
+    }
+    db.exec('BEGIN IMMEDIATE');
+    try {
+      m.down(db);
+      db.prepare('DELETE FROM schema_migrations WHERE version = ?').run(version);
+      db.exec('COMMIT');
+      rolledBack.push(version);
+    } catch (err) {
+      try {
+        db.exec('ROLLBACK');
+      } catch {
+        // Ignore if already rolled back
+      }
+      throw new MigrationError(
+        `Rollback of migration v${version} (${m.name}) failed: ${err instanceof Error ? err.message : String(err)}`,
+        version,
+        'down',
+      );
+    }
+  }
+
+  return {
+    rolled_back: rolledBack,
+    current_version: getSchemaVersion(db),
+  };
+}
+
+// ============================================================================
+// Helpers
+// ============================================================================
+
+function addHoursIso(baseIso: string, hours: number): string {
+  const ms = Date.parse(baseIso);
+  return new Date(ms + hours * 3_600_000).toISOString();
+}
+
+function addDaysIso(baseIso: string, days: number): string {
+  const ms = Date.parse(baseIso);
+  return new Date(ms + days * 86_400_000).toISOString();
+}
+
+function mapProbeRow(row: Record<string, unknown>): ProbeRecord {
+  return {
+    id: String(row.id),
+    initiator_id: String(row.initiator_id),
+    topic: String(row.topic),
+    opening_prompt: String(row.opening_prompt ?? ''),
+    flow_mode: row.flow_mode as FlowMode,
+    workplace_delegated: Number(row.workplace_delegated) === 1,
+    status: row.status as ProbeRecord['status'],
+    max_turns: Number(row.max_turns),
+    max_tokens: Number(row.max_tokens),
+    expires_at: String(row.expires_at),
+    purge_after: String(row.purge_after),
+    created_at: String(row.created_at),
+    updated_at: String(row.updated_at),
+    revoked_at: row.revoked_at === null ? null : String(row.revoked_at),
+  };
+}
+
+function mapShortLinkOwnerView(row: Record<string, unknown>): ShortLinkOwnerView {
+  return {
+    id: String(row.id),
+    probe_id: String(row.probe_id),
+    status: row.status as ShortLinkOwnerView['status'],
+    expires_at: String(row.expires_at),
+    redeemed_at: row.redeemed_at === null ? null : String(row.redeemed_at),
+    revoked_at: row.revoked_at === null ? null : String(row.revoked_at),
+    created_at: String(row.created_at),
+  };
+}
+
+function buildRespondentProbeView(probe: {
+  topic: string;
+  opening_prompt: string;
+  flow_mode: FlowMode;
+  workplace_delegated: boolean;
+  max_turns: number;
+  expires_at: string;
+}): RespondentProbeView {
+  return {
+    topic: probe.topic,
+    opening_prompt: probe.opening_prompt,
+    flow_mode: probe.flow_mode,
+    workplace_delegated: probe.workplace_delegated,
+    workplace_notice: probe.workplace_delegated ? WORKPLACE_DELEGATION_NOTICE : null,
+    max_turns: probe.max_turns,
+    expires_at: probe.expires_at,
+    disclaimer: NON_MEDICAL_DISCLAIMER,
+  };
+}
+
+// ============================================================================
+// Tenant-Scoped Repository (§5.3 — hard-binds initiator_id on every query)
+// ============================================================================
+
+export interface CreateProbeInput {
+  topic: string;
+  opening_prompt?: string;
+  flow_mode?: FlowMode;
+  workplace_delegated?: boolean;
+  max_turns?: number;
+  max_tokens?: number;
+  expires_in_hours?: number;
+  retention_days?: number;
+}
+
+export class ScopedInitiatorRepo {
+  constructor(
+    private readonly db: DatabaseSync,
+    public readonly initiatorId: string,
+    private readonly nowIso: () => string,
+  ) {}
+
+  createProbe(input: CreateProbeInput): {
+    probe: ProbeRecord;
+    short_link: ShortLinkOwnerView & { token: string };
+  } {
+    const now = this.nowIso();
+    const probeId = generateResourceId('prb');
+    const linkId = generateResourceId('lnk');
+    const plaintextToken = generateShortLinkToken();
+    const tokenHash = sha256Hex(plaintextToken);
+
+    const flowMode: FlowMode = input.flow_mode ?? 'delegated';
+    const maxTurns = input.max_turns ?? DEFAULT_MAX_TURNS;
+    const maxTokens = input.max_tokens ?? DEFAULT_MAX_TOKENS;
+    const expiresInHours = input.expires_in_hours ?? DEFAULT_PROBE_TTL_HOURS;
+    const retentionDays = input.retention_days ?? DEFAULT_RETENTION_DAYS;
+    const expiresAt = addHoursIso(now, expiresInHours);
+    const purgeAfter = addDaysIso(now, retentionDays);
+
+    if (!(purgeAfter > expiresAt)) {
+      throw new DomainStateError(
+        'invalid_retention_window',
+        'purge_after must be strictly later than expires_at',
+      );
+    }
+
+    // Derive workplace_delegated automatically if initiator's role_context is workplace_manager/workplace_hr
+    const initRow = this.db
+      .prepare('SELECT role_context FROM initiators WHERE id = ?')
+      .get(this.initiatorId) as { role_context: InitiatorRoleContext } | undefined;
+    const isWorkplaceRole =
+      initRow?.role_context === 'workplace_manager' || initRow?.role_context === 'workplace_hr';
+    const workplaceDelegated = Boolean(input.workplace_delegated) || isWorkplaceRole;
+
+    this.db.exec('BEGIN IMMEDIATE');
+    try {
+      this.db
+        .prepare(
+          `INSERT INTO probes (
+            id, initiator_id, topic, opening_prompt, flow_mode, workplace_delegated,
+            status, max_turns, max_tokens, expires_at, purge_after, created_at, updated_at
+          ) VALUES (?, ?, ?, ?, ?, ?, 'active', ?, ?, ?, ?, ?, ?)`,
+        )
+        .run(
+          probeId,
+          this.initiatorId,
+          input.topic.trim(),
+          (input.opening_prompt ?? '').trim(),
+          flowMode,
+          workplaceDelegated ? 1 : 0,
+          maxTurns,
+          maxTokens,
+          expiresAt,
+          purgeAfter,
+          now,
+          now,
+        );
+
+      this.db
+        .prepare(
+          `INSERT INTO short_links (
+            id, probe_id, initiator_id, token_hash, status, expires_at, created_at
+          ) VALUES (?, ?, ?, ?, 'active', ?, ?)`,
+        )
+        .run(linkId, probeId, this.initiatorId, tokenHash, expiresAt, now);
+
+      this.db.exec('COMMIT');
+    } catch (err) {
+      try {
+        this.db.exec('ROLLBACK');
+      } catch {
+        // ignore
+      }
+      throw err;
+    }
+
+    const probeRow = this.db
+      .prepare('SELECT * FROM probes WHERE id = ? AND initiator_id = ?')
+      .get(probeId, this.initiatorId) as Record<string, unknown>;
+    const linkRow = this.db
+      .prepare('SELECT * FROM short_links WHERE id = ? AND initiator_id = ?')
+      .get(linkId, this.initiatorId) as Record<string, unknown>;
+
+    return {
+      probe: mapProbeRow(probeRow),
+      short_link: {
+        ...mapShortLinkOwnerView(linkRow),
+        token: plaintextToken,
+      },
+    };
+  }
+
+  listProbes(): ProbeRecord[] {
+    const rows = this.db
+      .prepare('SELECT * FROM probes WHERE initiator_id = ? ORDER BY created_at DESC')
+      .all(this.initiatorId) as Array<Record<string, unknown>>;
+    return rows.map(mapProbeRow);
+  }
+
+  getProbeWithLinks(probeId: string): {
+    probe: ProbeRecord;
+    short_links: ShortLinkOwnerView[];
+  } | null {
+    const probeRow = this.db
+      .prepare('SELECT * FROM probes WHERE id = ? AND initiator_id = ?')
+      .get(probeId, this.initiatorId) as Record<string, unknown> | undefined;
+    if (!probeRow) return null;
+
+    const linkRows = this.db
+      .prepare(
+        'SELECT * FROM short_links WHERE probe_id = ? AND initiator_id = ? ORDER BY created_at DESC',
+      )
+      .all(probeId, this.initiatorId) as Array<Record<string, unknown>>;
+
+    return {
+      probe: mapProbeRow(probeRow),
+      short_links: linkRows.map(mapShortLinkOwnerView),
+    };
+  }
+
+  revokeProbe(probeId: string): { revoked: boolean; revoked_links: number } {
+    const now = this.nowIso();
+    this.db.exec('BEGIN IMMEDIATE');
+    try {
+      const probeRes = this.db
+        .prepare(
+          `UPDATE probes
+              SET status = 'revoked', revoked_at = COALESCE(revoked_at, ?), updated_at = ?
+            WHERE id = ? AND initiator_id = ?`,
+        )
+        .run(now, now, probeId, this.initiatorId);
+
+      if (probeRes.changes === 0) {
+        this.db.exec('ROLLBACK');
+        return { revoked: false, revoked_links: 0 };
+      }
+
+      const linksRes = this.db
+        .prepare(
+          `UPDATE short_links
+              SET status = 'revoked', revoked_at = COALESCE(revoked_at, ?)
+            WHERE probe_id = ? AND initiator_id = ? AND status = 'active'`,
+        )
+        .run(now, probeId, this.initiatorId);
+
+      this.db.exec('COMMIT');
+      return { revoked: true, revoked_links: Number(linksRes.changes) };
+    } catch (err) {
+      try {
+        this.db.exec('ROLLBACK');
+      } catch {
+        // ignore
+      }
+      throw err;
+    }
+  }
+
+  issueShortLink(
+    probeId: string,
+    expiresInHours?: number,
+  ): (ShortLinkOwnerView & { token: string }) | null {
+    const now = this.nowIso();
+    const probeRow = this.db
+      .prepare('SELECT * FROM probes WHERE id = ? AND initiator_id = ?')
+      .get(probeId, this.initiatorId) as Record<string, unknown> | undefined;
+    if (!probeRow) return null;
+
+    const probe = mapProbeRow(probeRow);
+    if (probe.status !== 'active' || probe.expires_at <= now) {
+      throw new DomainStateError(
+        'probe_not_active',
+        'Cannot issue short link for a revoked, completed, or expired probe',
+      );
+    }
+
+    const linkId = generateResourceId('lnk');
+    const plaintextToken = generateShortLinkToken();
+    const tokenHash = sha256Hex(plaintextToken);
+    const requestedExpiry = expiresInHours ? addHoursIso(now, expiresInHours) : probe.expires_at;
+    // Short link must never outlive its parent probe
+    const effectiveExpiry = requestedExpiry < probe.expires_at ? requestedExpiry : probe.expires_at;
+
+    this.db
+      .prepare(
+        `INSERT INTO short_links (
+          id, probe_id, initiator_id, token_hash, status, expires_at, created_at
+        ) VALUES (?, ?, ?, ?, 'active', ?, ?)`,
+      )
+      .run(linkId, probeId, this.initiatorId, tokenHash, effectiveExpiry, now);
+
+    const row = this.db
+      .prepare('SELECT * FROM short_links WHERE id = ? AND initiator_id = ?')
+      .get(linkId, this.initiatorId) as Record<string, unknown>;
+
+    return {
+      ...mapShortLinkOwnerView(row),
+      token: plaintextToken,
+    };
+  }
+
+  revokeShortLink(probeId: string, linkId: string): boolean {
+    const now = this.nowIso();
+    const res = this.db
+      .prepare(
+        `UPDATE short_links
+            SET status = 'revoked', revoked_at = COALESCE(revoked_at, ?)
+          WHERE id = ? AND probe_id = ? AND initiator_id = ?`,
+      )
+      .run(now, linkId, probeId, this.initiatorId);
+    return res.changes > 0;
+  }
+
+  rotateCredential(options: {
+    label?: string;
+    expires_in_days?: number;
+    revoke_previous_credential_id?: string;
+  }): {
+    credential: Omit<InitiatorCredentialRecord, 'key_hash'>;
+    api_key: string;
+    revoked_previous: boolean;
+  } {
+    const now = this.nowIso();
+    const credId = generateResourceId('cred');
+    const generated = generateInitiatorApiKey();
+    const expiresAt =
+      options.expires_in_days !== undefined ? addDaysIso(now, options.expires_in_days) : null;
+
+    let revokedPrevious = false;
+    this.db.exec('BEGIN IMMEDIATE');
+    try {
+      this.db
+        .prepare(
+          `INSERT INTO initiator_credentials (
+            id, initiator_id, key_prefix, key_hash, label, status, expires_at, created_at
+          ) VALUES (?, ?, ?, ?, ?, 'active', ?, ?)`,
+        )
+        .run(
+          credId,
+          this.initiatorId,
+          generated.prefix,
+          generated.hash,
+          (options.label ?? 'rotated').trim() || 'rotated',
+          expiresAt,
+          now,
+        );
+
+      if (options.revoke_previous_credential_id) {
+        const rev = this.db
+          .prepare(
+            `UPDATE initiator_credentials
+                SET status = 'revoked', revoked_at = COALESCE(revoked_at, ?)
+              WHERE id = ? AND initiator_id = ?`,
+          )
+          .run(now, options.revoke_previous_credential_id, this.initiatorId);
+        revokedPrevious = rev.changes > 0;
+      }
+
+      this.db.exec('COMMIT');
+    } catch (err) {
+      try {
+        this.db.exec('ROLLBACK');
+      } catch {
+        // ignore
+      }
+      throw err;
+    }
+
+    return {
+      credential: {
+        id: credId,
+        initiator_id: this.initiatorId,
+        key_prefix: generated.prefix,
+        label: (options.label ?? 'rotated').trim() || 'rotated',
+        status: 'active',
+        expires_at: expiresAt,
+        revoked_at: null,
+        created_at: now,
+        last_used_at: null,
+      },
+      api_key: generated.plaintext,
+      revoked_previous: revokedPrevious,
+    };
+  }
+
+  revokeCredential(credentialId: string): boolean {
+    const now = this.nowIso();
+    const res = this.db
+      .prepare(
+        `UPDATE initiator_credentials
+            SET status = 'revoked', revoked_at = COALESCE(revoked_at, ?)
+          WHERE id = ? AND initiator_id = ?`,
+      )
+      .run(now, credentialId, this.initiatorId);
+    return res.changes > 0;
+  }
+}
+
+// ============================================================================
+// Main Server Database Facade
+// ============================================================================
+
+export interface AuthSuccess {
+  ok: true;
+  initiator_id: string;
+  credential_id: string;
+  role_context: InitiatorRoleContext;
+}
+
+export interface AuthFailure {
+  ok: false;
+  reason: 'missing_header' | 'invalid_format' | 'invalid_key' | 'revoked' | 'expired' | 'initiator_disabled';
+  initiator_id?: string;
+}
+
+export type RedeemShortLinkResult =
+  | {
+      ok: true;
+      probe_id: string;
+      initiator_id: string;
+      short_link_id: string;
+      response: RedeemShortLinkResponse;
+    }
+  | {
+      ok: false;
+      reason: 'invalid_token' | 'already_redeemed' | 'revoked' | 'expired' | 'probe_not_active';
+      probe_id?: string;
+      initiator_id?: string;
+      short_link_id?: string;
+    };
+
+export type RespondentSessionLookupResult =
+  | {
+      ok: true;
+      probe_id: string;
+      initiator_id: string;
+      response: RespondentSessionResponse;
+    }
+  | {
+      ok: false;
+      reason:
+        | 'missing_token'
+        | 'session_not_found'
+        | 'token_mismatch'
+        | 'session_expired'
+        | 'probe_not_active'
+        | 'crisis_halted';
+      probe_id?: string;
+      initiator_id?: string;
+    };
+
+export class ServerDatabase {
+  private readonly db: DatabaseSync;
+  private readonly nowIso: () => string;
+
+  constructor(dbPath: string = ':memory:', options: { nowIso?: () => string; autoMigrate?: boolean } = {}) {
+    assertSupportedNodeVersion();
+    this.nowIso = options.nowIso ?? (() => new Date().toISOString());
+    this.db = openSqliteDatabase(dbPath);
+    this.db.exec('PRAGMA foreign_keys = ON;');
+    if (dbPath !== ':memory:') {
+      this.db.exec('PRAGMA journal_mode = WAL;');
+    }
+    this.db.exec('PRAGMA busy_timeout = 5000;');
+    if (options.autoMigrate !== false) {
+      runMigrations(this.db, MIGRATIONS, this.nowIso);
+    }
+  }
+
+  /**
+   * @internal 仅供测试验证数据库层约束（外键、CHECK、触发器）使用，业务代码禁止调用。
+   */
+  getTestOnlyRawHandle(): DatabaseSync {
+    return this.db;
+  }
+
+  close(): void {
+    this.db.close();
+  }
+
+  schemaVersion(): number {
+    return getSchemaVersion(this.db);
+  }
+
+  /**
+   * Construct a tenant-scoped repository bound to an authenticated initiator.
+   * Every query on the returned repository hard-enforces `WHERE initiator_id = ?`.
+   */
+  forInitiator(initiatorId: string): ScopedInitiatorRepo {
+    return new ScopedInitiatorRepo(this.db, initiatorId, this.nowIso);
+  }
+
+  /**
+   * Provision an initiator account with an initial Bearer API key (CLI / admin bootstrap / tests).
+   * Plaintext key is returned once and NEVER persisted.
+   */
+  createInitiatorWithKey(params: {
+    display_name: string;
+    role_context?: InitiatorRoleContext;
+    credential_label?: string;
+    expires_in_days?: number;
+  }): {
+    initiator: InitiatorRecord;
+    credential_id: string;
+    key_prefix: string;
+    api_key: string;
+  } {
+    const now = this.nowIso();
+    const initiatorId = generateResourceId('init');
+    const credId = generateResourceId('cred');
+    const roleContext: InitiatorRoleContext = params.role_context ?? 'general';
+    const generated = generateInitiatorApiKey();
+    const expiresAt =
+      params.expires_in_days !== undefined ? addDaysIso(now, params.expires_in_days) : null;
+
+    this.db.exec('BEGIN IMMEDIATE');
+    try {
+      this.db
+        .prepare(
+          `INSERT INTO initiators (id, display_name, role_context, status, created_at, updated_at)
+           VALUES (?, ?, ?, 'active', ?, ?)`,
+        )
+        .run(initiatorId, params.display_name.trim(), roleContext, now, now);
+
+      this.db
+        .prepare(
+          `INSERT INTO initiator_credentials (
+            id, initiator_id, key_prefix, key_hash, label, status, expires_at, created_at
+          ) VALUES (?, ?, ?, ?, ?, 'active', ?, ?)`,
+        )
+        .run(
+          credId,
+          initiatorId,
+          generated.prefix,
+          generated.hash,
+          (params.credential_label ?? 'initial').trim() || 'initial',
+          expiresAt,
+          now,
+        );
+
+      this.db.exec('COMMIT');
+    } catch (err) {
+      try {
+        this.db.exec('ROLLBACK');
+      } catch {
+        // ignore
+      }
+      throw err;
+    }
+
+    return {
+      initiator: {
+        id: initiatorId,
+        display_name: params.display_name.trim(),
+        role_context: roleContext,
+        status: 'active',
+        created_at: now,
+        updated_at: now,
+      },
+      credential_id: credId,
+      key_prefix: generated.prefix,
+      api_key: generated.plaintext,
+    };
+  }
+
+  /**
+   * Verify an initiator Bearer API key using SHA-256 hash lookup + timingSafeEqual.
+   */
+  authenticateInitiatorBearer(authHeader: string | undefined): AuthSuccess | AuthFailure {
+    if (!authHeader) return { ok: false, reason: 'missing_header' };
+    const match = authHeader.match(/^Bearer\s+(\S+)$/i);
+    if (!match || !match[1]) return { ok: false, reason: 'invalid_format' };
+
+    const token = match[1].trim();
+    if (!token.startsWith('icb_') || token.length < 24) {
+      return { ok: false, reason: 'invalid_key' };
+    }
+
+    const digest = sha256Hex(token);
+    const row = this.db
+      .prepare(
+        `SELECT c.id AS cred_id, c.initiator_id, c.key_hash, c.status AS cred_status, c.expires_at,
+                i.status AS init_status, i.role_context
+           FROM initiator_credentials c
+           JOIN initiators i ON i.id = c.initiator_id
+          WHERE c.key_hash = ?`,
+      )
+      .get(digest) as
+      | {
+          cred_id: string;
+          initiator_id: string;
+          key_hash: string;
+          cred_status: string;
+          expires_at: string | null;
+          init_status: string;
+          role_context: InitiatorRoleContext;
+        }
+      | undefined;
+
+    if (!row || !safeEqualHex(digest, row.key_hash)) {
+      return { ok: false, reason: 'invalid_key' };
+    }
+    if (row.cred_status !== 'active') {
+      return { ok: false, reason: 'revoked', initiator_id: row.initiator_id };
+    }
+    if (row.init_status !== 'active') {
+      return { ok: false, reason: 'initiator_disabled', initiator_id: row.initiator_id };
+    }
+    const now = this.nowIso();
+    if (row.expires_at !== null && row.expires_at <= now) {
+      return { ok: false, reason: 'expired', initiator_id: row.initiator_id };
+    }
+
+    this.db
+      .prepare('UPDATE initiator_credentials SET last_used_at = ? WHERE id = ?')
+      .run(now, row.cred_id);
+
+    return {
+      ok: true,
+      initiator_id: row.initiator_id,
+      credential_id: row.cred_id,
+      role_context: row.role_context,
+    };
+  }
+
+  /**
+   * Internal-only helper used SOLELY for audit classification (detecting cross-tenant intrusion
+   * attempts). Results MUST NEVER change the HTTP status or body returned to the caller!
+   */
+  probeExistsUnderAnotherInitiator(probeId: string, callerInitiatorId: string): boolean {
+    const row = this.db
+      .prepare('SELECT initiator_id FROM probes WHERE id = ?')
+      .get(probeId) as { initiator_id: string } | undefined;
+    return row !== undefined && row.initiator_id !== callerInitiatorId;
+  }
+
+  shortLinkExistsUnderAnotherInitiator(linkId: string, callerInitiatorId: string): boolean {
+    const row = this.db
+      .prepare('SELECT initiator_id FROM short_links WHERE id = ?')
+      .get(linkId) as { initiator_id: string } | undefined;
+    return row !== undefined && row.initiator_id !== callerInitiatorId;
+  }
+
+  /**
+   * Atomically redeem a one-time short link on first access (R8 — First-Access Binding).
+   *
+   * Concurrency safety: executes inside `BEGIN IMMEDIATE` with a conditional
+   * `UPDATE short_links ... WHERE status = 'active' AND expires_at > ?`.
+   * Under concurrent first-access requests, at most ONE succeeds and receives the bound session token.
+   */
+  redeemShortLink(plaintextToken: string): RedeemShortLinkResult {
+    const trimmed = plaintextToken.trim();
+    if (!trimmed || trimmed.length < 16) {
+      return { ok: false, reason: 'invalid_token' };
+    }
+
+    const tokenHash = sha256Hex(trimmed);
+    const now = this.nowIso();
+
+    this.db.exec('BEGIN IMMEDIATE');
+    try {
+      const row = this.db
+        .prepare(
+          `SELECT l.id AS link_id, l.probe_id, l.initiator_id, l.token_hash,
+                  l.status AS link_status, l.expires_at AS link_expires_at,
+                  p.topic, p.opening_prompt, p.flow_mode, p.workplace_delegated,
+                  p.status AS probe_status, p.max_turns, p.expires_at AS probe_expires_at,
+                  p.purge_after AS probe_purge_after
+             FROM short_links l
+             JOIN probes p ON p.id = l.probe_id AND p.initiator_id = l.initiator_id
+            WHERE l.token_hash = ?`,
+        )
+        .get(tokenHash) as
+        | {
+            link_id: string;
+            probe_id: string;
+            initiator_id: string;
+            token_hash: string;
+            link_status: string;
+            link_expires_at: string;
+            topic: string;
+            opening_prompt: string;
+            flow_mode: FlowMode;
+            workplace_delegated: number;
+            probe_status: string;
+            max_turns: number;
+            probe_expires_at: string;
+            probe_purge_after: string;
+          }
+        | undefined;
+
+      if (!row || !safeEqualHex(tokenHash, row.token_hash)) {
+        this.db.exec('ROLLBACK');
+        return { ok: false, reason: 'invalid_token' };
+      }
+
+      if (row.link_status === 'revoked') {
+        this.db.exec('ROLLBACK');
+        return {
+          ok: false,
+          reason: 'revoked',
+          probe_id: row.probe_id,
+          initiator_id: row.initiator_id,
+          short_link_id: row.link_id,
+        };
+      }
+      if (row.link_status === 'redeemed') {
+        this.db.exec('ROLLBACK');
+        return {
+          ok: false,
+          reason: 'already_redeemed',
+          probe_id: row.probe_id,
+          initiator_id: row.initiator_id,
+          short_link_id: row.link_id,
+        };
+      }
+      if (row.link_status !== 'active' || row.link_expires_at <= now) {
+        this.db.exec('ROLLBACK');
+        return {
+          ok: false,
+          reason: 'expired',
+          probe_id: row.probe_id,
+          initiator_id: row.initiator_id,
+          short_link_id: row.link_id,
+        };
+      }
+      if (row.probe_status !== 'active' || row.probe_expires_at <= now) {
+        this.db.exec('ROLLBACK');
+        return {
+          ok: false,
+          reason: 'probe_not_active',
+          probe_id: row.probe_id,
+          initiator_id: row.initiator_id,
+          short_link_id: row.link_id,
+        };
+      }
+
+      const sessionId = generateResourceId('ses');
+      const sessionTok = generateSessionToken();
+      const rawSessionExpiresAt = addHoursIso(now, DEFAULT_SESSION_TTL_HOURS);
+      // Guarantee session.expires_at < session.purge_after (B-1 invariant)
+      const sessionExpiresAt =
+        rawSessionExpiresAt < row.probe_purge_after ? rawSessionExpiresAt : row.probe_expires_at;
+
+      const upd = this.db
+        .prepare(
+          `UPDATE short_links
+              SET status = 'redeemed', redeemed_at = ?, redeemed_session_id = ?
+            WHERE id = ? AND status = 'active' AND expires_at > ?`,
+        )
+        .run(now, sessionId, row.link_id, now);
+
+      if (upd.changes !== 1) {
+        this.db.exec('ROLLBACK');
+        return {
+          ok: false,
+          reason: 'already_redeemed',
+          probe_id: row.probe_id,
+          initiator_id: row.initiator_id,
+          short_link_id: row.link_id,
+        };
+      }
+
+      // Create bound anonymous session (subject_id = NULL, is_anonymous = 1 -> cross-session memory disabled per R12)
+      this.db
+        .prepare(
+          `INSERT INTO sessions (
+            id, probe_id, initiator_id, short_link_id, session_token_hash,
+            subject_id, is_anonymous, phase, crisis_halted, turn_count, tokens_used,
+            approval_status, expires_at, purge_after, created_at, updated_at
+          ) VALUES (?, ?, ?, ?, ?, NULL, 1, 'exploring', 0, 0, 0, 'unapproved', ?, ?, ?, ?)`,
+        )
+        .run(
+          sessionId,
+          row.probe_id,
+          row.initiator_id,
+          row.link_id,
+          sessionTok.hash,
+          sessionExpiresAt,
+          row.probe_purge_after,
+          now,
+          now,
+        );
+
+      this.db.exec('COMMIT');
+
+      return {
+        ok: true,
+        probe_id: row.probe_id,
+        initiator_id: row.initiator_id,
+        short_link_id: row.link_id,
+        response: {
+          session_id: sessionId,
+          session_token: sessionTok.plaintext,
+          phase: 'exploring',
+          approval_status: 'unapproved',
+          session_expires_at: sessionExpiresAt,
+          probe: buildRespondentProbeView({
+            topic: row.topic,
+            opening_prompt: row.opening_prompt,
+            flow_mode: row.flow_mode,
+            workplace_delegated: row.workplace_delegated === 1,
+            max_turns: row.max_turns,
+            expires_at: row.probe_expires_at,
+          }),
+        },
+      };
+    } catch (err) {
+      try {
+        this.db.exec('ROLLBACK');
+      } catch {
+        // ignore
+      }
+      throw err;
+    }
+  }
+
+  /**
+   * Verify a bound respondent session using Bearer session token.
+   * Rejects cross-session tokens, revoked parent probes, expired sessions, or crisis-halted sessions.
+   */
+  getRespondentSession(
+    sessionId: string,
+    authHeader: string | undefined,
+  ): RespondentSessionLookupResult {
+    if (!authHeader) return { ok: false, reason: 'missing_token' };
+    const match = authHeader.match(/^Bearer\s+(\S+)$/i);
+    if (!match || !match[1]) return { ok: false, reason: 'missing_token' };
+    const token = match[1].trim();
+    if (!token.startsWith('ics_') || token.length < 24) {
+      return { ok: false, reason: 'token_mismatch' };
+    }
+
+    const digest = sha256Hex(token);
+    const now = this.nowIso();
+
+    const row = this.db
+      .prepare(
+        `SELECT s.id AS session_id, s.probe_id, s.initiator_id, s.session_token_hash,
+                s.phase, s.crisis_halted, s.turn_count, s.approval_status, s.expires_at AS session_expires_at,
+                p.topic, p.opening_prompt, p.flow_mode, p.workplace_delegated,
+                p.status AS probe_status, p.max_turns, p.expires_at AS probe_expires_at
+           FROM sessions s
+           JOIN probes p ON p.id = s.probe_id AND p.initiator_id = s.initiator_id
+          WHERE s.id = ?`,
+      )
+      .get(sessionId) as
+      | {
+          session_id: string;
+          probe_id: string;
+          initiator_id: string;
+          session_token_hash: string;
+          phase: RespondentSessionResponse['phase'];
+          crisis_halted: number;
+          turn_count: number;
+          approval_status: RespondentSessionResponse['approval_status'];
+          session_expires_at: string;
+          topic: string;
+          opening_prompt: string;
+          flow_mode: FlowMode;
+          workplace_delegated: number;
+          probe_status: string;
+          max_turns: number;
+          probe_expires_at: string;
+        }
+      | undefined;
+
+    if (!row) {
+      return { ok: false, reason: 'session_not_found' };
+    }
+    if (!safeEqualHex(digest, row.session_token_hash)) {
+      return {
+        ok: false,
+        reason: 'token_mismatch',
+        probe_id: row.probe_id,
+        initiator_id: row.initiator_id,
+      };
+    }
+    if (row.probe_status !== 'active' || row.probe_expires_at <= now) {
+      return {
+        ok: false,
+        reason: 'probe_not_active',
+        probe_id: row.probe_id,
+        initiator_id: row.initiator_id,
+      };
+    }
+    if (row.session_expires_at <= now) {
+      return {
+        ok: false,
+        reason: 'session_expired',
+        probe_id: row.probe_id,
+        initiator_id: row.initiator_id,
+      };
+    }
+    if (row.crisis_halted === 1) {
+      return {
+        ok: false,
+        reason: 'crisis_halted',
+        probe_id: row.probe_id,
+        initiator_id: row.initiator_id,
+      };
+    }
+
+    return {
+      ok: true,
+      probe_id: row.probe_id,
+      initiator_id: row.initiator_id,
+      response: {
+        session_id: row.session_id,
+        phase: row.phase,
+        approval_status: row.approval_status,
+        turn_count: row.turn_count,
+        session_expires_at: row.session_expires_at,
+        probe: buildRespondentProbeView({
+          topic: row.topic,
+          opening_prompt: row.opening_prompt,
+          flow_mode: row.flow_mode,
+          workplace_delegated: row.workplace_delegated === 1,
+          max_turns: row.max_turns,
+          expires_at: row.probe_expires_at,
+        }),
+      },
+    };
+  }
+
+  /**
+   * Append an immutable audit log entry (NEVER records plaintext tokens or dialogue text).
+   */
+  appendAuditLog(input: AuditLogInput): number {
+    const now = this.nowIso();
+    const res = this.db
+      .prepare(
+        `INSERT INTO audit_logs (
+          occurred_at, event_type, outcome, initiator_id, probe_id,
+          short_link_id, session_id, source_ip, user_agent, reason
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      )
+      .run(
+        now,
+        input.event_type,
+        input.outcome,
+        input.initiator_id ?? null,
+        input.probe_id ?? null,
+        input.short_link_id ?? null,
+        input.session_id ?? null,
+        (input.source_ip ?? 'unknown').slice(0, 64),
+        (input.user_agent ?? '').slice(0, 128),
+        (input.reason ?? '').slice(0, 64),
+      );
+    return Number(res.lastInsertRowid);
+  }
+
+  /** Read audit log entries (primarily for tests / admin inspection). */
+  listAuditLogs(limit = 200): AuditLogRecord[] {
+    const rows = this.db
+      .prepare('SELECT * FROM audit_logs ORDER BY id ASC LIMIT ?')
+      .all(limit) as Array<Record<string, unknown>>;
+    return rows.map((r) => ({
+      id: Number(r.id),
+      occurred_at: String(r.occurred_at),
+      event_type: r.event_type as AuditLogRecord['event_type'],
+      outcome: r.outcome as AuditLogRecord['outcome'],
+      initiator_id: r.initiator_id === null ? null : String(r.initiator_id),
+      probe_id: r.probe_id === null ? null : String(r.probe_id),
+      short_link_id: r.short_link_id === null ? null : String(r.short_link_id),
+      session_id: r.session_id === null ? null : String(r.session_id),
+      source_ip: String(r.source_ip),
+      user_agent: String(r.user_agent),
+      reason: String(r.reason),
+    }));
+  }
+}
