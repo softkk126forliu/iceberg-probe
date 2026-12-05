@@ -1,7 +1,7 @@
 # Step 3c Design Document — 受访者核准、脱敏交付与发起人看板
 
-> **分支**：`feat/step3c-approval-delivery-board`（基线：`main @ ea3faef`，依赖 Step 3a + Step 3b 已合并）
-> **状态**：已实现并通过确定性离线单测与 §5.1 全部 9 项恶意对抗测试（全仓 **141 / 141** 通过；单测零真实 LLM 调用）
+> **分支**：`feat/step3c-approval-delivery-board`（基线：`main @ ea3faef`，依赖 Step 3a + Step 3b 已合并；已含 PR #7 全部 3 项评审返工修复）
+> **状态**：已实现并通过确定性离线单测、§5.1 全部 9 项恶意对抗测试及 PR #7 3 项专项复现测试（全仓 **144 / 144** 通过；单测零真实 LLM 调用）
 > **合规边界提醒（R18）**：本文档中的知情同意文案、职场委托提示、数据留存与跨境说明均为工程最小闭环实现，**未经法务或合规评审确认（`legal_review_status: 'pending_legal_review'`）**，对外发布前须由法务与隐私团队审核签核。
 
 ---
@@ -50,11 +50,14 @@
 
 ---
 
-## 2. 脱敏时机与理由：选择选项 A（所见即所得，§3.2）
+## 2. 脱敏时机与快照绑定：选择选项 A（所见即所得，§3.2，含 PR #7 #1）
 
 - **选择：选项 A —— 受访者核准前即完成 PII 脱敏、原话剥离与 R10 中性化**。
-- **实现**：`POST /api/sessions/:sessionId/approval/preview` 与 `POST /api/sessions/:sessionId/approval` 调用**完全相同的** `compileAndVerifyDelegatedBrief()`（`server/src/delivery.ts`）。单测已逐字节断言 `preview === approved_brief`。
-- **理由**：知情同意的前提是受访者准确知道"发给发起人的究竟是什么"。若选选项 B（核准后脱敏），受访者无法核验自动脱敏是否漏掉关键人名/地点或是否改变了原意，违背定义权与知情回传原则。
+- **快照版本强制绑定（#1）**：
+  - `GET /api/sessions/:sessionId/approval` 与 `POST /api/sessions/:sessionId/approval/preview` 均返回同一来源的快照版本号 `state_version`（来自 `session_runtime_states.state_version`）；当 `POST /approval` 触发 `422 pii_review_required` 时同步返回递增后的新 `state_version` 供复核确认。
+  - `POST /api/sessions/:sessionId/approval` 将 `expected_state_version` 设为**强制必填正整数**（路由层与服务层双重校验，不传即返回 `400 invalid_request`，绝不允许跳过）。
+  - **UX 决策**：由于新对话轮次（`POST /turns`）或并发核准都会递增 `state_version`，若受访者预览后又发送了一轮对话再提交旧版本核准，服务端将拒绝落库并返回 `409 approval_conflict` + `action_required: 'refresh_preview'` + 受访者可理解的中文提示（「对话内容或核准状态已更新，当前待确认预览版本已过期。请重新预览最新内容后再提交核准。」）。该行为是有意为之的知情同意保护：受访者刚才确认的是旧快照，绝不能静默把新轮次变更后的内容发给发起人。
+- **理由**：知情同意的前提是受访者准确知道"发给发起人的究竟是什么"。若选选项 B（核准后脱敏）或不绑定快照版本，受访者无法核验最终交付文本与所见预览一致，违背定义权与所见即所得原则。
 
 ---
 
@@ -120,11 +123,13 @@
 
 ---
 
-## 7. 未核准前草稿不可见论证
+## 7. 未核准与过期不可见论证（含 PR #7 #2 `expires_at` 边界）
 
 - **数据层**：未核准（`unapproved`）与待隐私复核（`pending_pii_review`）状态下，`sessions.approved_brief_json` 始终为 `NULL`，且 `approved_brief_deliveries` 无 `status='active'` 记录。
-- **查询层**：`ScopedInitiatorRepo.getApprovedBriefForProbe()` 与 `searchApprovedBriefs()` 强制 `WHERE s.crisis_halted = 0 AND s.approval_status = 'approved' AND s.approved_brief_json IS NOT NULL AND d.status = 'active' AND d.purge_after > ?`；3a 既有 `GET /api/probes` 与 `GET /api/probes/:id` 仅查询 `probes` 与 `short_links` 表，永不关联 `sessions` 或 `iceberg_nodes`。
-- **响应层**：对未核准探针请求 `GET /api/probes/:id/brief` 直接走 `sendUniformNotFound(res)` 返回统一 `404`（不是打码展示），与不存在或他人探针逐字节一致。
+- **严格区分 `expires_at`（访问截止线）与 `purge_after`（物理清理线，#2）**：
+  - 全部 3 处发起人可见性查询（`listDashboardProbes`、`getApprovedBriefForProbe`、`searchApprovedBriefs`）一律强制 **`d.expires_at > ?`**，彻底消除 `expires_at` 至 `purge_after` 之间 24 小时的可见窗口；`purge_after` 仅用于延迟物理清理任务 `purgeExpiredApprovedDeliveries()` 与 DB 约束 `CHECK (purge_after > expires_at)`。
+  - **看板过期态语义**：当已核准交付超过 `d.expires_at`（或探针超过 `p.expires_at` 且无未过期交付）时，看板不再误导性显示 `delivered`，而是显示明确的 **`progress_status: 'expired'`（`progress_label: '已过期'`）**，且 `has_approved_brief: false`、`approved_at: null`，零内容暴露；危机熔断会话在探针有效期内仍保持 `in_progress`（不暴露危机事实）。
+- **查询与响应层**：对未核准、已撤回、已过期（`d.expires_at <= now`）或危机探针请求 `GET /api/probes/:id/brief` 均走 `sendUniformNotFound(res)` 返回统一 `404`（不是打码展示），与不存在或他人探针逐字节一致。
 
 ---
 
@@ -151,14 +156,19 @@
 
 ---
 
-## 11. 跨会话检索 vs R12 边界
+## 11. 跨会话检索 vs R12 边界（含 PR #7 #3 SQL 下推与游标分页）
 
 | 能力 | 策略 | 实现落点 |
 |---|---|---|
-| 发起人检索**自己名下已核准简报**（按关键词 `q` / `probe_id` / 时间窗 `from`~`to`） | **允许（强租户隔离）** | `GET /api/dashboard/search` → `ScopedInitiatorRepo.searchApprovedBriefs()`，仅扫描 `initiator_id = ? AND crisis_halted = 0 AND approval_status = 'approved' AND d.status = 'active'` |
-| 跨发起人检索 / 检索未核准草稿 / 检索隐藏节点 / 检索危机或原始对话 | **严格禁止** | SQL 层与数据表硬隔离（原始对话密文在 `session_runtime_states`，未核准简报为 `NULL`） |
+| 发起人检索**自己名下未过期已核准简报**（按关键词 `q` / `probe_id` / 时间窗 `from`~`to` / 分页 `limit` + `cursor`） | **允许（强租户隔离 + SQL 下推）** | `GET /api/dashboard/search` → `ScopedInitiatorRepo.searchApprovedBriefs()` |
+| 跨发起人检索 / 检索未核准草稿 / 检索隐藏节点 / 检索已过期或危机或原始对话 | **严格禁止** | SQL `WHERE` 硬隔离：`p.initiator_id = ? AND s.crisis_halted = 0 AND s.approval_status = 'approved' AND d.status = 'active' AND d.expires_at > ?` |
 | 受访者跨会话纵向记忆（内核 `memory.ts`） | **严格禁止（R12）** | `session.ts` 保持 `memory_store: undefined`、`tenant.is_anonymous = true`、`subject_id = null` |
 | 用 A 探针内容影响 B 探针的对话 | **严格禁止** | 每会话仅加载本 `session_id` 的隔离状态 |
+
+### 检索方案选择理由（#3）
+- **选用 SQL `WHERE` 下推 + SQLite 内置 `json_extract` / `instr` + `LIMIT (limit + 1)` 键集游标分页（而非 FTS5 虚拟表）**：
+  1. **过滤全部下推到 SQL**：`p.initiator_id = ?`、`d.expires_at > ?`、`p.id = ?`、`d.approved_at >= ?` / `<= ?`、键集游标 `(d.approved_at < ? OR (d.approved_at = ? AND s.id < ?))` 与关键词匹配 `instr(lower(json_extract(s.approved_brief_json, '$.topic'|'$.markdown')), ?)` 全部在 SQLite 引擎内完成，配合硬上限分页（默认 `limit = 20`，最大 `50`，返回 `{ results, limit, has_more, next_cursor }`），杜绝全量加载到 JS 内存扫全文。
+  2. **安全优先于 FTS5 影子索引**：FTS5 会额外建多张影子内容表与同步触发器，在危机无条件清空（R8）、撤回核准与到期清理路径上增加敏感文本残留面；当前方案零额外副本、零新迁移（保持 `v1–v4` 冻结），并配合 `probe_id`/时间/租户收窄与硬 `LIMIT` 满足当前规模性能需求。
 
 ---
 
@@ -204,17 +214,17 @@
 
 ## 15. 实测结果（`npm test` 与独立回归原样输出）
 
-以下为本分支干净构建（`rm -rf packages/agent-core/dist server/dist && npm run test:server && npm run typecheck && npm test && npm run test:evals`）的原样摘要（全仓 **141 / 141 pass**，零真实 LLM 调用）：
+以下为本分支干净构建（`rm -rf packages/agent-core/dist server/dist && npm run test:server && npm run typecheck && npm test && npm run test:evals`）的原样摘要（全仓 **144 / 144 pass**，零真实 LLM 调用）：
 
 ```text
 > iceberg-probe@0.1.0 test:server
 > @iceberg/agent-core@0.1.0 build
 > @iceberg/server@0.1.0 test
 > @iceberg/server@0.1.0 build
-# tests 29
-# pass 29
+# tests 32
+# pass 32
 # fail 0
-# duration_ms 5831.798439
+# duration_ms 6600.642575
 
 > iceberg-probe@0.1.0 test
 > @iceberg/agent-core@0.1.0 test
@@ -222,14 +232,14 @@
 # tests 97
 # pass 97
 # fail 0
-# duration_ms 10112.958394
+# duration_ms 9791.538536
 
 > @iceberg/server@0.1.0 test
 > @iceberg/server@0.1.0 build
-# tests 29
-# pass 29
+# tests 32
+# pass 32
 # fail 0
-# duration_ms 5238.703455
+# duration_ms 6369.276477
 
 > iceberg-probe@0.1.0 test:evals
 > @iceberg/agent-core@0.1.0 build
@@ -238,12 +248,13 @@
 # tests 15
 # pass 15
 # fail 0
-# duration_ms 864.294339
+# duration_ms 864.615515
 ```
 
 其中 Step 3c 新增测试文件：
 - `server/test/approval-delivery-board.test.ts`（5 项）：全闭环核准/改写（R16 版本递增与修订记录）/隐藏/撤回/到期清理、有隐藏 vs 无隐藏发起人简报**逐字节等价**、多类 PII 脱敏与 `pending_pii_review` 门禁 + R7 职场二次确认 + 租户隔离跨会话检索、Migration `v4` 三元外键与留存 `CHECK`、WYSIWYG 预览一致性 + R6 护栏清洗 + 吊销探针后仍可撤回核准。
 - `server/test/malicious-adversarial-3c.test.ts`（1 项，覆盖 §5.1 全部 9 项攻击向量）：未核准全端点探测、核准后撤回探测、多类 PII 与原话植入扫描、隐藏节点等价、危机全核准端点阻断与看板零危机措辞、跨发起人越权读取统一 404 + 审计、受访者令牌越权访问 3c 发起人端点 401、10 并发核准原子性（1 胜 9 冲突）、全库与全响应金丝雀零泄露。
+- `server/test/rework-3c-review-fixes.test.ts`（3 项，逐条实测 PR #7 全部 3 项评审返工）：#1 `preview` 返回 `state_version` / 缺版本 400 / 中途新轮次导致旧版本 409 且未落库 / 匹配版本提交与预览一致；#2 超过 `expires_at` 即刻不可见（`brief` 404、看板 `expired` + `has_approved_brief=false`、`search` 空）且 `purge_after` 之后物理清理生效；#3 SQL 下推（`probe_id` / 时间窗 / 关键词 / 租户隔离）与 `LIMIT` + 键集游标分页验证。
 
 ---
 

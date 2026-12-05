@@ -31,6 +31,7 @@ import {
   type AuditLogInput,
   type AuditLogRecord,
   type DashboardProbeItem,
+  type DashboardSearchPage,
   type DashboardSearchResultItem,
   type FlowMode,
   type InitiatorBriefResponse,
@@ -1313,13 +1314,17 @@ export class ScopedInitiatorRepo {
   // --------------------------------------------------------------------------
 
   /**
-   * List initiator's probes with high-level progress (`pending` / `in_progress` / `delivered`).
+   * List initiator's probes with high-level progress (`pending` / `in_progress` / `delivered` / `expired`).
    *
-   * Security invariants:
+   * Security & Retention invariants:
    *  - Strictly scoped to `WHERE p.initiator_id = ?`.
+   *  - Visibility is governed strictly by `d.expires_at > ?` (NEVER `d.purge_after`, which is
+   *    reserved exclusively for hard-deletion cleanup).
+   *  - Expired deliveries or expired probes without an active delivery show `expired` ("已过期")
+   *    with `has_approved_brief: false` and `approved_at: null` (zero content exposed).
    *  - NEVER exposes draft content, node counts, hidden-node existence, or crisis status:
-   *    unapproved, withdrawn, pending_pii_review, and withheld_crisis sessions ALL appear identically
-   *    as `in_progress` ("梳理中") with `has_approved_brief: false`.
+   *    unapproved, withdrawn, pending_pii_review, and withheld_crisis sessions during probe validity
+   *    ALL appear identically as `in_progress` ("梳理中") with `has_approved_brief: false`.
    */
   listDashboardProbes(): DashboardProbeItem[] {
     const now = this.nowIso();
@@ -1344,27 +1349,43 @@ export class ScopedInitiatorRepo {
                     AND s.approval_status = 'approved'
                     AND s.approved_brief_json IS NOT NULL
                     AND d.status = 'active'
-                    AND d.purge_after > ?) AS latest_approved_at
+                    AND d.expires_at > ?) AS latest_approved_at,
+                (SELECT COUNT(*)
+                   FROM sessions s
+                   JOIN approved_brief_deliveries d
+                     ON d.session_id = s.id AND d.probe_id = s.probe_id AND d.initiator_id = s.initiator_id
+                  WHERE s.probe_id = p.id
+                    AND s.initiator_id = p.initiator_id
+                    AND s.crisis_halted = 0
+                    AND ((d.status = 'active' AND d.expires_at <= ?) OR d.status = 'purged')) AS expired_delivery_count
            FROM probes p
           WHERE p.initiator_id = ?
           ORDER BY p.created_at DESC`,
       )
-      .all(now, this.initiatorId) as Array<Record<string, unknown>>;
+      .all(now, now, this.initiatorId) as Array<Record<string, unknown>>;
 
     return rows.map((r) => {
       const approvedAt = r.latest_approved_at === null ? null : String(r.latest_approved_at);
       const sessionCount = Number(r.session_count ?? 0);
+      const expiredDeliveryCount = Number(r.expired_delivery_count ?? 0);
+      const probeExpiresAt = String(r.expires_at);
+      const isExpired = approvedAt === null && (expiredDeliveryCount > 0 || probeExpiresAt <= now);
+
       const progressStatus: DashboardProbeItem['progress_status'] = approvedAt
         ? 'delivered'
-        : sessionCount > 0
-          ? 'in_progress'
-          : 'pending';
+        : isExpired
+          ? 'expired'
+          : sessionCount > 0
+            ? 'in_progress'
+            : 'pending';
       const progressLabel: DashboardProbeItem['progress_label'] =
         progressStatus === 'delivered'
           ? '已回传'
-          : progressStatus === 'in_progress'
-            ? '梳理中'
-            : '待填写';
+          : progressStatus === 'expired'
+            ? '已过期'
+            : progressStatus === 'in_progress'
+              ? '梳理中'
+              : '待填写';
       return {
         probe_id: String(r.probe_id),
         topic: String(r.topic),
@@ -1375,15 +1396,15 @@ export class ScopedInitiatorRepo {
         has_approved_brief: approvedAt !== null,
         approved_at: approvedAt,
         created_at: String(r.created_at),
-        expires_at: String(r.expires_at),
+        expires_at: probeExpiresAt,
       };
     });
   }
 
   /**
-   * Read the active approved brief for a single owned probe.
+   * Read the active unexpired approved brief for a single owned probe.
    * Returns `null` (which routes map to uniform 404) if probe does not exist, belongs to another
-   * initiator, has no approved brief, was withdrawn, expired past purge_after, or was crisis-halted!
+   * initiator, has no approved brief, was withdrawn, expired past `expires_at`, or was crisis-halted!
    */
   getApprovedBriefForProbe(probeId: string): InitiatorBriefResponse | null {
     const now = this.nowIso();
@@ -1405,7 +1426,7 @@ export class ScopedInitiatorRepo {
             AND s.approval_status = 'approved'
             AND s.approved_brief_json IS NOT NULL
             AND d.status = 'active'
-            AND d.purge_after > ?
+            AND d.expires_at > ?
           ORDER BY d.approved_at DESC
           LIMIT 1`,
       )
@@ -1436,20 +1457,76 @@ export class ScopedInitiatorRepo {
   }
 
   /**
-   * Tenant-isolated search across ONLY the authenticated initiator's active approved briefs (§2.7).
-   * Strictly NEVER searches unapproved drafts, hidden nodes, raw encrypted history, crisis sessions,
-   * or other initiators' probes.
+   * Tenant-isolated, SQL-pushed-down, cursor-paginated search across ONLY the authenticated
+   * initiator's active unexpired approved briefs (§2.7, PR #7 #2/#3).
+   *
+   * All filters (`initiator_id`, `expires_at > now`, `probe_id`, `from`/`to` time bounds,
+   * keyset `cursor`, and keyword matching via SQLite `json_extract` + `instr`) execute in SQLite
+   * with a hard `LIMIT (limit + 1)` cap (default 20, max 50).
    */
   searchApprovedBriefs(params: {
     q?: string;
     probe_id?: string;
     from?: string;
     to?: string;
-  }): DashboardSearchResultItem[] {
+    limit?: number;
+    cursor?: { approved_at: string; session_id: string };
+  }): DashboardSearchPage {
     const now = this.nowIso();
+    const limit = Math.min(50, Math.max(1, Math.floor(params.limit ?? 20)));
+
+    const whereClauses: string[] = [
+      'p.initiator_id = ?',
+      's.crisis_halted = 0',
+      "s.approval_status = 'approved'",
+      's.approved_brief_json IS NOT NULL',
+      "d.status = 'active'",
+      'd.expires_at > ?',
+    ];
+    const sqlParams: Array<string | number> = [this.initiatorId, now];
+
+    const probeFilter = params.probe_id?.trim() ?? '';
+    if (probeFilter.length > 0) {
+      whereClauses.push('p.id = ?');
+      sqlParams.push(probeFilter);
+    }
+
+    const fromIso = params.from?.trim() ?? '';
+    if (fromIso.length > 0) {
+      whereClauses.push('d.approved_at >= ?');
+      sqlParams.push(fromIso);
+    }
+
+    const toIso = params.to?.trim() ?? '';
+    if (toIso.length > 0) {
+      whereClauses.push('d.approved_at <= ?');
+      sqlParams.push(toIso);
+    }
+
+    if (params.cursor) {
+      whereClauses.push('(d.approved_at < ? OR (d.approved_at = ? AND s.id < ?))');
+      sqlParams.push(
+        params.cursor.approved_at,
+        params.cursor.approved_at,
+        params.cursor.session_id,
+      );
+    }
+
+    const queryLower = params.q?.trim().toLowerCase() ?? '';
+    if (queryLower.length > 0) {
+      whereClauses.push(
+        `(instr(lower(COALESCE(json_extract(s.approved_brief_json, '$.topic'), '')), ?) > 0
+          OR instr(lower(COALESCE(json_extract(s.approved_brief_json, '$.markdown'), '')), ?) > 0)`,
+      );
+      sqlParams.push(queryLower, queryLower);
+    }
+
+    sqlParams.push(limit + 1);
+
     const rows = this.db
       .prepare(
-        `SELECT p.id AS probe_id,
+        `SELECT s.id AS session_id,
+                p.id AS probe_id,
                 p.workplace_delegated,
                 s.approved_brief_json,
                 d.approved_at
@@ -1458,55 +1535,29 @@ export class ScopedInitiatorRepo {
              ON s.probe_id = p.id AND s.initiator_id = p.initiator_id
            JOIN approved_brief_deliveries d
              ON d.session_id = s.id AND d.probe_id = s.probe_id AND d.initiator_id = s.initiator_id
-          WHERE p.initiator_id = ?
-            AND s.crisis_halted = 0
-            AND s.approval_status = 'approved'
-            AND s.approved_brief_json IS NOT NULL
-            AND d.status = 'active'
-            AND d.purge_after > ?
-          ORDER BY d.approved_at DESC`,
+          WHERE ${whereClauses.join('\n            AND ')}
+          ORDER BY d.approved_at DESC, s.id DESC
+          LIMIT ?`,
       )
-      .all(this.initiatorId, now) as Array<{
+      .all(...sqlParams) as Array<{
+      session_id: string;
       probe_id: string;
       workplace_delegated: number;
       approved_brief_json: string;
       approved_at: string;
     }>;
 
-    const queryLower = params.q?.trim().toLowerCase() ?? '';
-    const probeFilter = params.probe_id?.trim() ?? '';
-    const fromIso = params.from?.trim() ?? '';
-    const toIso = params.to?.trim() ?? '';
+    const hasMore = rows.length > limit;
+    const pageRows = hasMore ? rows.slice(0, limit) : rows;
 
     const results: DashboardSearchResultItem[] = [];
-    for (const row of rows) {
-      if (probeFilter && row.probe_id !== probeFilter) continue;
-      if (fromIso && row.approved_at < fromIso) continue;
-      if (toIso && row.approved_at > toIso) continue;
-
+    for (const row of pageRows) {
       let brief: ApprovedBriefPayload;
       try {
         brief = JSON.parse(row.approved_brief_json) as ApprovedBriefPayload;
       } catch {
         continue;
       }
-
-      if (queryLower.length > 0) {
-        const searchable = [
-          brief.topic,
-          brief.markdown,
-          ...brief.core_demands.map((d) => d.label),
-          ...brief.background_assumptions,
-          ...brief.unresolved_tensions,
-          ...brief.communication_notes,
-        ]
-          .join('\n')
-          .toLowerCase();
-        if (!searchable.includes(queryLower)) {
-          continue;
-        }
-      }
-
       results.push({
         probe_id: row.probe_id,
         topic: brief.topic,
@@ -1516,7 +1567,21 @@ export class ScopedInitiatorRepo {
       });
     }
 
-    return results;
+    const lastRow = pageRows[pageRows.length - 1];
+    const nextCursor =
+      hasMore && lastRow
+        ? Buffer.from(
+            JSON.stringify({ approved_at: lastRow.approved_at, session_id: lastRow.session_id }),
+            'utf8',
+          ).toString('base64url')
+        : null;
+
+    return {
+      results,
+      limit,
+      has_more: hasMore,
+      next_cursor: nextCursor,
+    };
   }
 }
 

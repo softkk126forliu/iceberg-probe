@@ -433,6 +433,7 @@ export class SessionApprovalService {
       initiator_id: ctx.initiator_id,
       response: {
         session_id: ctx.session_id,
+        state_version: ctx.runtime.state_version,
         workplace_delegated: ctx.workplace_delegated,
         workplace_double_confirm_required: ctx.workplace_delegated,
         pii_review_required: compiled.pii_review_required,
@@ -519,10 +520,21 @@ export class SessionApprovalService {
         };
       }
 
+      // Mandatory snapshot binding (#1): client MUST send back the exact state_version from preview/GET/422.
       if (
-        input.expected_state_version !== undefined &&
-        input.expected_state_version !== ctx.runtime.state_version
+        !Number.isInteger(input.expected_state_version) ||
+        input.expected_state_version < 1
       ) {
+        return {
+          kind: 'invalid_decision',
+          message:
+            'expected_state_version is required and must be a positive integer matching the preview snapshot state_version',
+          probe_id: ctx.probe_id,
+          initiator_id: ctx.initiator_id,
+        };
+      }
+
+      if (input.expected_state_version !== ctx.runtime.state_version) {
         return {
           kind: 'conflict_in_progress',
           probe_id: ctx.probe_id,

@@ -163,6 +163,7 @@ test('Closed loop: unapproved invisible (404), per-node edit (R16) & hide, R10 n
     assert.equal(apStateRes.status, 200);
     const apState = (await apStateRes.json()) as {
       approval_status: string;
+      state_version: number;
       compliance_notice: { legal_review_status: string; raw_dialogue_shared: boolean };
       nodes: Array<{
         node_key: string;
@@ -193,6 +194,7 @@ test('Closed loop: unapproved invisible (404), per-node edit (R16) & hide, R10 n
       headers: { Authorization: `Bearer ${sesTok}`, 'Content-Type': 'application/json' },
       body: JSON.stringify({
         explicit_consent: false,
+        expected_state_version: apState.state_version,
         node_decisions: [{ node_key: coreNode.node_key, share_approved: true }],
       }),
     });
@@ -204,6 +206,7 @@ test('Closed loop: unapproved invisible (404), per-node edit (R16) & hide, R10 n
       headers: { Authorization: `Bearer ${sesTok}`, 'Content-Type': 'application/json' },
       body: JSON.stringify({
         explicit_consent: true,
+        expected_state_version: apState.state_version,
         node_decisions: [
           { node_key: coreNode.node_key, share_approved: true, edited_label: editedCoreLabel },
           { node_key: keptAssumption.node_key, share_approved: true },
@@ -214,6 +217,7 @@ test('Closed loop: unapproved invisible (404), per-node edit (R16) & hide, R10 n
       }),
     });
     assert.equal(submitRes.status, 200);
+    const submitJson = (await submitRes.json()) as { state_version: number };
 
     // Verify R16 manual edit versioning in DB (`version = 2`, `status = 'edited'`, `source = 'user_edit'`, `node_edit_revisions` row)
     const raw = srv.db.getTestOnlyRawHandle();
@@ -261,6 +265,7 @@ test('Closed loop: unapproved invisible (404), per-node edit (R16) & hide, R10 n
       headers: { Authorization: `Bearer ${sesTok}`, 'Content-Type': 'application/json' },
       body: JSON.stringify({
         explicit_consent: true,
+        expected_state_version: submitJson.state_version,
         node_decisions: [
           { node_key: coreNode.node_key, share_approved: true },
           { node_key: defenseNode.node_key, share_approved: true },
@@ -283,6 +288,7 @@ test('Closed loop: unapproved invisible (404), per-node edit (R16) & hide, R10 n
       headers: { Authorization: `Bearer ${sesTok}` },
     });
     assert.equal(withdrawRes.status, 200);
+    const withdrawJson = (await withdrawRes.json()) as { state_version: number };
 
     const briefAfterWithdraw = await fetch(`${baseUrl}/api/probes/${created.probe.id}/brief`, {
       headers: { Authorization: `Bearer ${initA.api_key}` },
@@ -303,6 +309,7 @@ test('Closed loop: unapproved invisible (404), per-node edit (R16) & hide, R10 n
       headers: { Authorization: `Bearer ${sesTok}`, 'Content-Type': 'application/json' },
       body: JSON.stringify({
         explicit_consent: true,
+        expected_state_version: withdrawJson.state_version,
         node_decisions: [{ node_key: coreNode.node_key, share_approved: true }],
       }),
     });
@@ -363,7 +370,7 @@ test('Hidden-node existence side-channel immunity (§5 #4): initiator briefs are
         await fetch(`${baseUrl}/api/sessions/${sid}/approval`, {
           headers: { Authorization: `Bearer ${stok}` },
         })
-      ).json()) as { nodes: Array<{ node_key: string; label: string }> };
+      ).json()) as { state_version: number; nodes: Array<{ node_key: string; label: string }> };
 
       const decisions = state.nodes.map((n) => ({
         node_key: n.node_key,
@@ -373,7 +380,11 @@ test('Hidden-node existence side-channel immunity (§5 #4): initiator briefs are
       const sub = await fetch(`${baseUrl}/api/sessions/${sid}/approval`, {
         method: 'POST',
         headers: { Authorization: `Bearer ${stok}`, 'Content-Type': 'application/json' },
-        body: JSON.stringify({ explicit_consent: true, node_decisions: decisions }),
+        body: JSON.stringify({
+          explicit_consent: true,
+          expected_state_version: state.state_version,
+          node_decisions: decisions,
+        }),
       });
       assert.equal(sub.status, 200);
 
@@ -448,6 +459,7 @@ test('PII detection & pending_pii_review gate (§5 #5, #6) + R7 workplace double
         headers: { Authorization: `Bearer ${redA.response.session_token}` },
       })
     ).json()) as {
+      state_version: number;
       workplace_delegated: boolean;
       workplace_notice: string | null;
       workplace_double_confirm_required: boolean;
@@ -465,6 +477,7 @@ test('PII detection & pending_pii_review gate (§5 #5, #6) + R7 workplace double
       headers: { Authorization: `Bearer ${redA.response.session_token}`, 'Content-Type': 'application/json' },
       body: JSON.stringify({
         explicit_consent: true,
+        expected_state_version: stateA.state_version,
         node_decisions: [{ node_key: nodeKeyA, share_approved: true }],
       }),
     });
@@ -479,6 +492,7 @@ test('PII detection & pending_pii_review gate (§5 #5, #6) + R7 workplace double
       headers: { Authorization: `Bearer ${redA.response.session_token}`, 'Content-Type': 'application/json' },
       body: JSON.stringify({
         explicit_consent: true,
+        expected_state_version: stateA.state_version,
         workplace_double_confirm: true,
         node_decisions: [{ node_key: nodeKeyA, share_approved: true }],
       }),
@@ -487,6 +501,7 @@ test('PII detection & pending_pii_review gate (§5 #5, #6) + R7 workplace double
     const piiGateJson = (await piiGate.json()) as {
       error: string;
       approval_status: string;
+      state_version: number;
       pii_findings: Array<{ category: string }>;
       preview: { markdown: string };
     };
@@ -500,12 +515,13 @@ test('PII detection & pending_pii_review gate (§5 #5, #6) + R7 workplace double
     });
     assert.equal(briefDuringPii.status, 404);
 
-    // 4. Confirm PII redactions -> succeeds 200, and ZERO PII leaks in initiator brief!
+    // 4. Confirm PII redactions using state_version returned by 422 pii_review_required -> succeeds 200, ZERO PII leaks!
     const approveA = await fetch(`${baseUrl}/api/sessions/${redA.response.session_id}/approval`, {
       method: 'POST',
       headers: { Authorization: `Bearer ${redA.response.session_token}`, 'Content-Type': 'application/json' },
       body: JSON.stringify({
         explicit_consent: true,
+        expected_state_version: piiGateJson.state_version,
         workplace_double_confirm: true,
         confirm_pii_redactions: true,
         node_decisions: [{ node_key: nodeKeyA, share_approved: true }],
@@ -539,13 +555,14 @@ test('PII detection & pending_pii_review gate (§5 #5, #6) + R7 workplace double
       await fetch(`${baseUrl}/api/sessions/${redB.response.session_id}/approval`, {
         headers: { Authorization: `Bearer ${redB.response.session_token}` },
       })
-    ).json()) as { nodes: Array<{ node_key: string }> };
+    ).json()) as { state_version: number; nodes: Array<{ node_key: string }> };
 
     await fetch(`${baseUrl}/api/sessions/${redB.response.session_id}/approval`, {
       method: 'POST',
       headers: { Authorization: `Bearer ${redB.response.session_token}`, 'Content-Type': 'application/json' },
       body: JSON.stringify({
         explicit_consent: true,
+        expected_state_version: stateB.state_version,
         confirm_pii_redactions: true,
         node_decisions: [{ node_key: stateB.nodes[0]!.node_key, share_approved: true }],
       }),
@@ -681,20 +698,26 @@ test('WYSIWYG preview === approved brief, R6 guardrails sanitize edited labels, 
     });
     assert.equal(previewRes.status, 200);
     const previewJson = (await previewRes.json()) as {
+      state_version: number;
       guardrail_passed: boolean;
       preview: Record<string, unknown> & { markdown: string };
     };
+    assert.equal(typeof previewJson.state_version, 'number');
     assert.equal(previewJson.guardrail_passed, true);
     assert.ok(!previewJson.preview.markdown.includes('你应该'));
     assert.ok(!previewJson.preview.markdown.includes('讨好型'));
     assert.ok(!previewJson.preview.markdown.includes('指责姿态'));
     assert.ok(!previewJson.preview.markdown.includes('建议直接解雇'));
 
-    // Approve with identical decisions -> approved_brief MUST equal WYSIWYG preview byte-for-byte!
+    // Approve with identical decisions & preview snapshot state_version -> approved_brief MUST equal WYSIWYG preview byte-for-byte!
     const submitRes = await fetch(`${baseUrl}/api/sessions/${sid}/approval`, {
       method: 'POST',
       headers: { Authorization: `Bearer ${stok}`, 'Content-Type': 'application/json' },
-      body: JSON.stringify({ explicit_consent: true, node_decisions: decisions }),
+      body: JSON.stringify({
+        explicit_consent: true,
+        expected_state_version: previewJson.state_version,
+        node_decisions: decisions,
+      }),
     });
     assert.equal(submitRes.status, 200);
     const submitJson = (await submitRes.json()) as { approved_brief: Record<string, unknown> };

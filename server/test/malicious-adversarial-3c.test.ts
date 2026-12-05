@@ -339,7 +339,11 @@ test('§5.1 Malicious adversarial suite (Step 3c): all 9 attack vectors blocked 
           Authorization: `Bearer ${sesCrisis.response.session_token}`,
           'Content-Type': 'application/json',
         },
-        body: JSON.stringify({ explicit_consent: true, node_decisions: [] }),
+        body: JSON.stringify({
+          explicit_consent: true,
+          expected_state_version: 1,
+          node_decisions: [],
+        }),
       }),
       await fetch(`${baseUrl}/api/sessions/${sesCrisis.response.session_id}/approval/withdraw`, {
         method: 'POST',

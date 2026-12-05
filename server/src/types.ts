@@ -385,9 +385,10 @@ export interface ApprovalPreviewInput {
 
 export interface ApprovalSubmitInput extends ApprovalPreviewInput {
   explicit_consent: boolean;
+  /** Required snapshot version returned by GET /approval, POST /approval/preview, or 422 pii_review_required. */
+  expected_state_version: number;
   confirm_pii_redactions?: boolean;
   workplace_double_confirm?: boolean;
-  expected_state_version?: number;
 }
 
 export interface ComplianceNotice {
@@ -429,6 +430,8 @@ export interface RespondentApprovalStateResponse {
 
 export interface RespondentApprovalPreviewResponse {
   session_id: string;
+  /** Snapshot version bound to this preview; MUST be sent back as `expected_state_version` on POST /approval. */
+  state_version: number;
   workplace_delegated: boolean;
   workplace_double_confirm_required: boolean;
   pii_review_required: boolean;
@@ -454,7 +457,7 @@ export interface RespondentApprovalWithdrawResponse {
   state_version: number;
 }
 
-export type DashboardProgressStatus = 'pending' | 'in_progress' | 'delivered';
+export type DashboardProgressStatus = 'pending' | 'in_progress' | 'delivered' | 'expired';
 
 export interface DashboardProbeItem {
   probe_id: string;
@@ -462,7 +465,7 @@ export interface DashboardProbeItem {
   probe_status: ProbeStatus;
   workplace_delegated: boolean;
   progress_status: DashboardProgressStatus;
-  progress_label: '待填写' | '梳理中' | '已回传';
+  progress_label: '待填写' | '梳理中' | '已回传' | '已过期';
   has_approved_brief: boolean;
   approved_at: string | null;
   created_at: string;
@@ -483,6 +486,13 @@ export interface DashboardSearchResultItem {
   workplace_delegated: boolean;
   approved_at: string;
   brief: ApprovedBriefPayload;
+}
+
+export interface DashboardSearchPage {
+  results: DashboardSearchResultItem[];
+  limit: number;
+  has_more: boolean;
+  next_cursor: string | null;
 }
 
 

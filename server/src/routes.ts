@@ -1432,14 +1432,14 @@ export function createRequestHandler(
           return;
         }
         if (
-          body.expected_state_version !== undefined &&
-          (typeof body.expected_state_version !== 'number' ||
-            !Number.isInteger(body.expected_state_version) ||
-            body.expected_state_version < 1)
+          typeof body.expected_state_version !== 'number' ||
+          !Number.isInteger(body.expected_state_version) ||
+          body.expected_state_version < 1
         ) {
           sendJson(res, 400, {
             error: 'invalid_request',
-            message: 'expected_state_version must be a positive integer when provided',
+            message:
+              'expected_state_version is required and must be a positive integer matching the preview snapshot state_version',
           });
           return;
         }
@@ -1457,6 +1457,7 @@ export function createRequestHandler(
         const submitInput: ApprovalSubmitInput = {
           node_decisions: decisionsCheck.value,
           explicit_consent: body.explicit_consent,
+          expected_state_version: body.expected_state_version,
           confirm_pii_redactions:
             typeof body.confirm_pii_redactions === 'boolean'
               ? body.confirm_pii_redactions
@@ -1467,10 +1468,6 @@ export function createRequestHandler(
               : undefined,
           known_names: knownNamesCheck.value,
           known_companies: knownCompaniesCheck.value,
-          expected_state_version:
-            typeof body.expected_state_version === 'number'
-              ? body.expected_state_version
-              : undefined,
         };
 
         const authHeader =
@@ -1524,7 +1521,9 @@ export function createRequestHandler(
           });
           sendJson(res, 409, {
             error: 'approval_conflict',
-            message: '会话状态已更新或正在处理其他请求，请刷新后重试核准。',
+            action_required: 'refresh_preview',
+            message:
+              '对话内容或核准状态已更新，当前待确认预览版本已过期。请重新预览最新内容后再提交核准。',
           });
           return;
         }
@@ -1767,7 +1766,7 @@ export function createRequestHandler(
         return;
       }
 
-      // GET /api/dashboard/search — Tenant-isolated search over initiator's approved briefs ONLY (§2.7)
+      // GET /api/dashboard/search — Tenant-isolated, SQL-pushed-down, cursor-paginated search over approved briefs ONLY (§2.7)
       if (method === 'GET' && pathname === '/api/dashboard/search') {
         const auth = requireInitiatorAuth(req, res, ctx);
         if (!auth) return;
@@ -1776,17 +1775,61 @@ export function createRequestHandler(
         const probeIdFilter = parsedUrl.searchParams.get('probe_id') ?? undefined;
         const from = parsedUrl.searchParams.get('from') ?? undefined;
         const to = parsedUrl.searchParams.get('to') ?? undefined;
+        const limitRaw = parsedUrl.searchParams.get('limit');
+        const cursorRaw = parsedUrl.searchParams.get('cursor');
 
         if (q && q.length > 120) {
           sendJson(res, 400, { error: 'invalid_request', message: 'q must be <= 120 characters' });
           return;
         }
 
-        const results = db.forInitiator(auth.initiator_id).searchApprovedBriefs({
+        let limit: number | undefined;
+        if (limitRaw !== null && limitRaw.trim().length > 0) {
+          const parsedLimit = Number(limitRaw);
+          if (!Number.isInteger(parsedLimit) || parsedLimit < 1 || parsedLimit > 50) {
+            sendJson(res, 400, {
+              error: 'invalid_request',
+              message: 'limit must be an integer between 1 and 50',
+            });
+            return;
+          }
+          limit = parsedLimit;
+        }
+
+        let decodedCursor: { approved_at: string; session_id: string } | undefined;
+        if (cursorRaw !== null && cursorRaw.trim().length > 0) {
+          try {
+            const parsed = JSON.parse(
+              Buffer.from(cursorRaw.trim(), 'base64url').toString('utf8'),
+            ) as Record<string, unknown>;
+            if (
+              typeof parsed.approved_at !== 'string' ||
+              parsed.approved_at.length === 0 ||
+              typeof parsed.session_id !== 'string' ||
+              parsed.session_id.length === 0
+            ) {
+              throw new Error('invalid cursor shape');
+            }
+            decodedCursor = {
+              approved_at: parsed.approved_at,
+              session_id: parsed.session_id,
+            };
+          } catch {
+            sendJson(res, 400, {
+              error: 'invalid_request',
+              message: 'Invalid pagination cursor',
+            });
+            return;
+          }
+        }
+
+        const page = db.forInitiator(auth.initiator_id).searchApprovedBriefs({
           q,
           probe_id: probeIdFilter,
           from,
           to,
+          limit,
+          cursor: decodedCursor,
         });
 
         db.appendAuditLog({
@@ -1798,7 +1841,7 @@ export function createRequestHandler(
           user_agent: ctx.userAgent,
           reason: 'dashboard_search',
         });
-        sendJson(res, 200, { results });
+        sendJson(res, 200, page);
         return;
       }
 
