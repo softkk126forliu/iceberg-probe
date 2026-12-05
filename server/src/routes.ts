@@ -15,6 +15,8 @@
 
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import {
+  DEFAULT_PROBE_TTL_HOURS,
+  DEFAULT_RETENTION_DAYS,
   DomainStateError,
   ServerDatabase,
   type AuthSuccess,
@@ -255,6 +257,17 @@ function validateCreateProbeBody(
       body.retention_days > 365)
   ) {
     return { ok: false, message: 'retention_days must be an integer between 1 and 365' };
+  }
+
+  const effectiveExpiresInHours =
+    typeof body.expires_in_hours === 'number' ? body.expires_in_hours : DEFAULT_PROBE_TTL_HOURS;
+  const effectiveRetentionDays =
+    typeof body.retention_days === 'number' ? body.retention_days : DEFAULT_RETENTION_DAYS;
+  if (effectiveRetentionDays * 24 <= effectiveExpiresInHours) {
+    return {
+      ok: false,
+      message: 'retention_days must yield purge_after strictly later than expires_at',
+    };
   }
 
   return {

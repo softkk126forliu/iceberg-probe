@@ -195,7 +195,22 @@ test('Uniform 404 anti-existence-leakage, credential rotation/revocation, and co
     const noAuth = await httpJson(`${baseUrl}/api/probes`);
     assert.equal(noAuth.status, 401);
 
-    // Create probe under A
+    // Create probe under A — first verify B-1 route validation rejects purge_after <= expires_at with 400
+    const badRetention = await httpJson(`${baseUrl}/api/probes`, {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${initA.api_key}`,
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({
+        topic: 'Invalid Retention',
+        expires_in_hours: 168,
+        retention_days: 1,
+      }),
+    });
+    assert.equal(badRetention.status, 400);
+    assert.equal(badRetention.json.error, 'invalid_request');
+
     const createA = await httpJson(`${baseUrl}/api/probes`, {
       method: 'POST',
       headers: {

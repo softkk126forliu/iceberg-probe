@@ -5,9 +5,10 @@
  * and starts listening when invoked directly via `node dist/src/index.js`.
  */
 
+import { mkdirSync } from 'node:fs';
 import { createServer, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
-import { resolve } from 'node:path';
+import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
   MigrationError,
@@ -86,6 +87,22 @@ export function createIcebergServer(options: CreateServerOptions = {}): IcebergS
   };
 }
 
+export const DEFAULT_PERSISTENT_DB_PATH = './data/iceberg.sqlite';
+
+export function resolveCliDbPath(
+  envValue: string | undefined = process.env.ICEBERG_DB_PATH,
+  cwd: string = process.cwd(),
+): { dbPath: string; isDefaultPath: boolean } {
+  const trimmed = envValue?.trim();
+  if (!trimmed) {
+    return { dbPath: resolve(cwd, DEFAULT_PERSISTENT_DB_PATH), isDefaultPath: true };
+  }
+  if (trimmed === ':memory:') {
+    return { dbPath: ':memory:', isDefaultPath: false };
+  }
+  return { dbPath: resolve(cwd, trimmed), isDefaultPath: false };
+}
+
 async function main(): Promise<void> {
   const portRaw = process.env.PORT ?? '8787';
   const port = Number.parseInt(portRaw, 10);
@@ -94,10 +111,16 @@ async function main(): Promise<void> {
     process.exit(SERVER_EXIT_CODES.INVALID_CONFIG);
   }
   const host = process.env.HOST?.trim() || '127.0.0.1';
-  const dbPath = process.env.ICEBERG_DB_PATH?.trim() || ':memory:';
+  const { dbPath, isDefaultPath } = resolveCliDbPath(process.env.ICEBERG_DB_PATH);
   const publicBaseUrl = process.env.ICEBERG_PUBLIC_BASE_URL?.trim();
 
   try {
+    // Auto-create parent directory for the default persistent path (`./data/iceberg.sqlite`).
+    // Explicit invalid paths (e.g. `/nonexistent-dir/db.sqlite`) are NOT auto-mkdir'd so
+    // filesystem/permission errors surface cleanly as RUNTIME_ERROR (exit code 1).
+    if (isDefaultPath) {
+      mkdirSync(dirname(dbPath), { recursive: true });
+    }
     const server = createIcebergServer({ dbPath, publicBaseUrl });
     const bound = await server.listen(port, host);
     console.log(
