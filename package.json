@@ -13,9 +13,14 @@
   ],
   "scripts": {
     "build": "npm run build --workspaces --if-present",
-    "typecheck": "npm run typecheck --workspaces --if-present",
+    "build:evals": "tsc -p evals/tsconfig.json",
+    "typecheck": "npm run typecheck --workspaces --if-present && tsc -p evals/tsconfig.json --noEmit",
     "test": "npm run test --workspaces --if-present",
-    "test:core": "npm test --workspace=@iceberg/agent-core"
+    "test:core": "npm test --workspace=@iceberg/agent-core",
+    "test:evals": "npm run build && npm run build:evals && node --test evals/dist/*.test.js",
+    "eval:mock": "npm run build && npm run build:evals && node evals/dist/run-evals.js --mode mock",
+    "eval": "npm run build && npm run build:evals && node evals/dist/run-evals.js --mode real",
+    "eval:personas": "npm run build && npm run build:evals && node evals/dist/run-evals.js --mode mock --suite c --with-personas"
   },
   "devDependencies": {
     "@types/node": "^22.15.0",
