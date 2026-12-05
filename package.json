@@ -10,16 +10,20 @@
   },
   "workspaces": [
     "packages/*",
-    "server"
+    "server",
+    "web"
   ],
   "scripts": {
     "build": "npm run build --workspaces --if-present",
     "build:server": "npm run build --workspace=@iceberg/agent-core && npm run build --workspace=@iceberg/server",
+    "build:web": "npm run build --workspace=@iceberg/web",
     "build:evals": "tsc -p evals/tsconfig.json",
     "typecheck": "npm run build && npm run typecheck --workspaces --if-present && tsc -p evals/tsconfig.json --noEmit",
     "test": "npm run test --workspaces --if-present",
     "test:core": "npm test --workspace=@iceberg/agent-core",
     "test:server": "npm run build --workspace=@iceberg/agent-core && npm test --workspace=@iceberg/server",
+    "test:web": "npm test --workspace=@iceberg/web",
+    "test:e2e": "playwright test",
     "test:evals": "npm run build && npm run build:evals && node --test evals/dist/*.test.js",
     "start:server": "npm run start --workspace=@iceberg/server",
     "eval:mock": "npm run build && npm run build:evals && node evals/dist/run-evals.js --mode mock",

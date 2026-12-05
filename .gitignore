@@ -12,3 +12,6 @@ build/
 .claude/
 *.log
 .DS_Store
+playwright-report/
+test-results/
+web/.test-dist/
