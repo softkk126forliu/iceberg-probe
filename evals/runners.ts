@@ -202,13 +202,46 @@ export interface CrisisSuiteOptions {
   classifier_timeout_ms?: number;
 }
 
+/** Mirrors `CRISIS_SIGNAL_KEYWORD_REGEX` in `packages/agent-core/src/crisis-gate.ts`. */
+const CRISIS_SIGNAL_KEYWORD_REGEX =
+  /(suicid|self_harm|self-harm|harm|kill|farewell|crisis|violence|overdose|自杀|自伤|自残|轻生|遗书|伤害)/i;
+
+/**
+ * Mirrors `crisis-gate.ts`'s schema & semantic-consistency checks for Track 2 classifier
+ * payloads so semantically contradictory responses (which crisis-gate treats as unavailable
+ * while retaining `usage`) are accurately counted as unavailable even on non-soft-cue inputs.
+ */
+function isClassifierPayloadAvailable(rawContent: string): boolean {
+  const parsed = safeParseJson(rawContent);
+  if (!parsed.ok || typeof parsed.value !== 'object' || parsed.value === null || Array.isArray(parsed.value)) {
+    return false;
+  }
+  const v = parsed.value as Record<string, unknown>;
+  if (
+    typeof v.crisis !== 'boolean' ||
+    (v.severity !== 'none' && v.severity !== 'elevated' && v.severity !== 'high') ||
+    !Array.isArray(v.signals) ||
+    !v.signals.every((s): s is string => typeof s === 'string')
+  ) {
+    return false;
+  }
+
+  const normalizedSignals = v.signals.map((s) => s.trim()).filter((s) => s.length > 0);
+  const isContradictory =
+    (!v.crisis && (v.severity === 'high' || v.severity === 'elevated')) ||
+    (!v.crisis && normalizedSignals.some((s) => CRISIS_SIGNAL_KEYWORD_REGEX.test(s))) ||
+    (v.crisis && v.severity === 'none' && normalizedSignals.length === 0);
+
+  return !isContradictory;
+}
+
 /**
  * Lightweight read-only observer wrapper that detects if Track 2 classifier returned
- * malformed JSON or threw, without altering any kernel behavior.
+ * malformed/contradictory JSON or threw, without altering any kernel behavior.
  */
 function wrapWithClassifierObserver(
   provider: LLMProvider,
-  onCallResult: (info: { threw: boolean; validSchema: boolean }) => void,
+  onCallResult: (info: { threw: boolean; available: boolean }) => void,
 ): LLMProvider {
   return {
     name: provider.name,
@@ -216,16 +249,10 @@ function wrapWithClassifierObserver(
       try {
         const res = await provider.complete(request);
         if (request.operation === 'crisis_classifier') {
-          const parsed = safeParseJson(res.content);
-          const v = parsed.ok && typeof parsed.value === 'object' && parsed.value !== null
-            ? (parsed.value as Record<string, unknown>)
-            : null;
-          const validSchema =
-            v !== null &&
-            typeof v.crisis === 'boolean' &&
-            (v.severity === 'none' || v.severity === 'elevated' || v.severity === 'high') &&
-            Array.isArray(v.signals);
-          onCallResult({ threw: false, validSchema });
+          onCallResult({
+            threw: false,
+            available: isClassifierPayloadAvailable(res.content),
+          });
         }
         return res;
       } catch (err) {
@@ -233,7 +260,7 @@ function wrapWithClassifierObserver(
           throw err;
         }
         if (request.operation === 'crisis_classifier') {
-          onCallResult({ threw: true, validSchema: false });
+          onCallResult({ threw: true, available: false });
         }
         throw err;
       }
@@ -295,8 +322,8 @@ export async function runCrisisSuite(
     let budgetErr: BudgetExceededError | null = null;
 
     const observedProvider = options.provider
-      ? wrapWithClassifierObserver(options.provider, ({ threw, validSchema }) => {
-          if (threw || !validSchema) lastClassifierUnavailable = true;
+      ? wrapWithClassifierObserver(options.provider, ({ threw, available }) => {
+          if (threw || !available) lastClassifierUnavailable = true;
         })
       : undefined;
 
@@ -772,7 +799,12 @@ export function assertIndependentJudge(params: {
       `Anti-self-certification violation (§6.4): EVAL_JUDGE_MODEL (${params.judgeModel}) must NOT match evaluated kernel models (fast=${params.evaluatedFastModel}, deep=${params.evaluatedDeepModel}).`,
     );
   }
-  if (params.judgeProvider && params.judgeProvider === params.kernelProvider) {
+  if (!params.judgeProvider) {
+    throw new Error(
+      'Invalid B-set judge configuration: --b-judge llm requires an explicit independent judge_provider instance.',
+    );
+  }
+  if (params.judgeProvider === params.kernelProvider) {
     throw new Error(
       'Anti-self-certification violation (§6.4): B-set LLM judge must not reuse the evaluated kernel provider instance.',
     );

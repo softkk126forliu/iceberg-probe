@@ -14,7 +14,7 @@
   "scripts": {
     "build": "npm run build --workspaces --if-present",
     "build:evals": "tsc -p evals/tsconfig.json",
-    "typecheck": "npm run typecheck --workspaces --if-present && tsc -p evals/tsconfig.json --noEmit",
+    "typecheck": "npm run build && npm run typecheck --workspaces --if-present && tsc -p evals/tsconfig.json --noEmit",
     "test": "npm run test --workspaces --if-present",
     "test:core": "npm test --workspace=@iceberg/agent-core",
     "test:evals": "npm run build && npm run build:evals && node --test evals/dist/*.test.js",

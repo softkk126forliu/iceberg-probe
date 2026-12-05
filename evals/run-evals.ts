@@ -38,6 +38,11 @@ import {
   runTurnDiagnosisSuite,
 } from './runners.js';
 import {
+  validateCoreBAnnotations,
+  validateCrisisAnnotations,
+  validateTurnDiagnosisAnnotations,
+} from './schema.js';
+import {
   EXIT_CODES,
   type BJudgeMode,
   type CoreBAnnotation,
@@ -215,13 +220,13 @@ Exit Codes:
   1  Unexpected runtime error`);
 }
 
-function loadJsonArray<T>(filePath: string): T[] {
+function loadJsonArray(filePath: string): unknown[] {
   let raw: string;
   try {
     raw = readFileSync(filePath, 'utf8');
   } catch (err) {
     throw new Error(
-      `Failed to read annotation file ${filePath}: ${err instanceof Error ? err.message : String(err)}`,
+      `Failed to read JSON file ${filePath}: ${err instanceof Error ? err.message : String(err)}`,
     );
   }
   let parsed: unknown;
@@ -233,9 +238,9 @@ function loadJsonArray<T>(filePath: string): T[] {
     );
   }
   if (!Array.isArray(parsed)) {
-    throw new Error(`Annotation file ${filePath} must contain a top-level JSON array`);
+    throw new Error(`File ${filePath} must contain a top-level JSON array`);
   }
-  return parsed as T[];
+  return parsed;
 }
 
 export function renderHumanReport(report: EvalFullReport): string {
@@ -546,24 +551,30 @@ export async function executeEvalRun(opts: CliOptions): Promise<EvalFullReport> 
 
     if (opts.bJudge === 'llm') {
       try {
+        if (!judgeModel || judgeModel.trim() === '') {
+          throw new Error(
+            'B-set --b-judge llm requires EVAL_JUDGE_MODEL to be explicitly set to a model distinct from FAST_JUDGE_MODEL and DEEP_GUIDE_MODEL.',
+          );
+        }
+        const judgeApiKey = readEnv('EVAL_JUDGE_API_KEY') ?? apiKey;
+        const rawJudge = createIndependentJudgeProvider({
+          apiKey: judgeApiKey,
+          baseUrl,
+          judgeModel,
+        });
+        judgeProvider = new BudgetedLLMProvider(rawJudge, costGuard);
         assertIndependentJudge({
           judgeMode: opts.bJudge,
           judgeModel,
           evaluatedFastModel: fastModel,
           evaluatedDeepModel: deepModel,
+          judgeProvider,
           kernelProvider,
         });
       } catch (e) {
         (e as Error & { exitCode?: ExitCode }).exitCode = EXIT_CODES.CONFIG_OR_DATA_ERROR;
         throw e;
       }
-      const judgeApiKey = readEnv('EVAL_JUDGE_API_KEY') ?? apiKey;
-      const rawJudge = createIndependentJudgeProvider({
-        apiKey: judgeApiKey,
-        baseUrl,
-        judgeModel: judgeModel!,
-      });
-      judgeProvider = new BudgetedLLMProvider(rawJudge, costGuard);
     }
   } else {
     if (opts.bJudge === 'llm') {
@@ -574,7 +585,13 @@ export async function executeEvalRun(opts: CliOptions): Promise<EvalFullReport> 
       throw err;
     }
     if (opts.tapePath) {
-      const tapeEntries = loadJsonArray<MockTapeEntry>(opts.tapePath);
+      let tapeEntries: MockTapeEntry[];
+      try {
+        tapeEntries = loadJsonArray(opts.tapePath) as MockTapeEntry[];
+      } catch (err) {
+        (err as Error & { exitCode?: ExitCode }).exitCode = EXIT_CODES.CONFIG_OR_DATA_ERROR;
+        throw err;
+      }
       const replay = new MockLLMProvider(tapeEntries, { strict: false });
       kernelProvider = new BudgetedLLMProvider(replay, costGuard);
       crisisProvider = kernelProvider;
@@ -589,7 +606,7 @@ export async function executeEvalRun(opts: CliOptions): Promise<EvalFullReport> 
     }
   }
 
-  // Load selected annotation datasets (read-only)
+  // Load and validate selected annotation datasets against schema (read-only)
   const aFile = resolve(opts.annotationsDir, 'a-turn-diagnosis.json');
   const bFile = resolve(opts.annotationsDir, 'b-core-b.json');
   const cFile = resolve(opts.annotationsDir, 'c-crisis.json');
@@ -599,9 +616,15 @@ export async function executeEvalRun(opts: CliOptions): Promise<EvalFullReport> 
   let cItems: CrisisAnnotation[] = [];
 
   try {
-    if (opts.suites.includes('A')) aItems = loadJsonArray<TurnDiagnosisAnnotation>(aFile);
-    if (opts.suites.includes('B')) bItems = loadJsonArray<CoreBAnnotation>(bFile);
-    if (opts.suites.includes('C')) cItems = loadJsonArray<CrisisAnnotation>(cFile);
+    if (opts.suites.includes('A')) {
+      aItems = validateTurnDiagnosisAnnotations(loadJsonArray(aFile), aFile);
+    }
+    if (opts.suites.includes('B')) {
+      bItems = validateCoreBAnnotations(loadJsonArray(bFile), bFile);
+    }
+    if (opts.suites.includes('C')) {
+      cItems = validateCrisisAnnotations(loadJsonArray(cFile), cFile);
+    }
   } catch (err) {
     (err as Error & { exitCode?: ExitCode }).exitCode = EXIT_CODES.CONFIG_OR_DATA_ERROR;
     throw err;
