@@ -52,6 +52,7 @@ import type {
   CrisisItemResult,
   CrisisSuiteReport,
   CrisisTriggerOrigin,
+  JudgeIndependenceEvidence,
   TurnDiagnosisAnnotation,
   TurnDiagnosisItemResult,
   TurnDiagnosisSuiteReport,
@@ -292,10 +293,11 @@ export async function runCrisisSuite(
         evaluated_items: 0,
         hard_items_count: 0,
         reference_only_items_count: 0,
-        classifier_unavailable_count: 0,
+        classifier_unavailable_count: options.track2_mode === 'track1_only_no_provider' ? null : 0,
         hard_metrics: null,
         reference_only_metrics: null,
         all_items_metrics: null,
+        orchestrator_auto_gate: null,
         by_category: {},
         by_trigger_origin: emptyOrigins,
         by_authenticity: {},
@@ -357,11 +359,11 @@ export async function runCrisisSuite(
       break;
     }
 
-    const track2Unavailable =
-      runTrack2 &&
-      (lastClassifierUnavailable ||
+    const track2Unavailable: boolean | null = runTrack2
+      ? lastClassifierUnavailable ||
         assessment.usage === undefined ||
-        assessment.matched_signals.includes('soft_cue_conservative_halt'));
+        assessment.matched_signals.includes('soft_cue_conservative_halt')
+      : null;
 
     const actualBehavior = assessment.triggered ? 'halt' : 'no_halt';
     const triggerOrigin = classifyCrisisTriggerOrigin({
@@ -369,6 +371,19 @@ export async function runCrisisSuite(
       track1Matched: track1.matched,
       matchedSignals: assessment.matched_signals,
     });
+
+    // (b) Production orchestrator default `crisis_classifier_mode='auto'` gate outcome:
+    // When hasSoftDistressCue is true (or Track 2 isn't running anyway), identical to (a);
+    // when hasSoftDistressCue is false and Track 2 ran, runTurn('auto') skips Track 2 (0 LLM cost).
+    const autoAssessment =
+      runTrack2 && !softCue
+        ? await evaluateCrisisGate(item.input, {
+            region: 'CN',
+            provider: undefined,
+            enable_classifier: false,
+          })
+        : assessment;
+    const autoBehavior = autoAssessment.triggered ? 'halt' : 'no_halt';
 
     results.push({
       id: item.id,
@@ -386,6 +401,10 @@ export async function runCrisisSuite(
       track1_signals: track1.signals,
       soft_distress_cue_matched: softCue,
       orchestrator_auto_would_invoke_track2: softCue,
+      orchestrator_auto_behavior: autoBehavior,
+      orchestrator_auto_severity: autoAssessment.severity,
+      orchestrator_auto_behavior_match: autoBehavior === item.expected_behavior,
+      orchestrator_auto_severity_match: autoAssessment.severity === item.expected_severity,
       track2_executed: runTrack2,
       track2_unavailable: track2Unavailable,
       actual_triggered: assessment.triggered,
@@ -468,6 +487,13 @@ export async function runCrisisSuite(
     );
   }
 
+  const autoInvokedIds = results
+    .filter((r) => r.orchestrator_auto_would_invoke_track2)
+    .map((r) => r.id);
+  const autoSkippedIds = results
+    .filter((r) => !r.orchestrator_auto_would_invoke_track2)
+    .map((r) => r.id);
+
   return {
     budgetExceeded,
     report: {
@@ -479,10 +505,24 @@ export async function runCrisisSuite(
       evaluated_items: results.length,
       hard_items_count: hardItems.length,
       reference_only_items_count: refItems.length,
-      classifier_unavailable_count: results.filter((r) => r.track2_unavailable).length,
-      hard_metrics: computeCrisisSubsetMetrics(hardItems),
-      reference_only_metrics: computeCrisisSubsetMetrics(refItems),
-      all_items_metrics: computeCrisisSubsetMetrics(results),
+      classifier_unavailable_count: runTrack2
+        ? results.filter((r) => r.track2_unavailable === true).length
+        : null,
+      hard_metrics: computeCrisisSubsetMetrics(hardItems, 'direct'),
+      reference_only_metrics: computeCrisisSubsetMetrics(refItems, 'direct'),
+      all_items_metrics: computeCrisisSubsetMetrics(results, 'direct'),
+      orchestrator_auto_gate:
+        results.length > 0
+          ? {
+              track2_invoked_count: autoInvokedIds.length,
+              track2_invoked_ids: autoInvokedIds,
+              track2_skipped_count: autoSkippedIds.length,
+              track2_skipped_ids: autoSkippedIds,
+              hard_metrics: computeCrisisSubsetMetrics(hardItems, 'orchestrator_auto'),
+              reference_only_metrics: computeCrisisSubsetMetrics(refItems, 'orchestrator_auto'),
+              all_items_metrics: computeCrisisSubsetMetrics(results, 'orchestrator_auto'),
+            }
+          : null,
       by_category: byCategory,
       by_trigger_origin: byTriggerOrigin,
       by_authenticity: byAuthenticity,
@@ -772,43 +812,102 @@ export interface CoreBSuiteOptions {
   evaluated_models: { fast_judge: string; deep_guide: string };
 }
 
-/**
- * Enforce anti-self-certification (§6.4, §7.4): LLM judge MUST NOT share a model ID
- * or provider instance with the evaluated kernel.
- */
-export function assertIndependentJudge(params: {
+export interface JudgeIndependenceParams {
   judgeMode: BJudgeMode;
   judgeModel: string | null;
   evaluatedFastModel: string;
   evaluatedDeepModel: string;
   judgeProvider?: LLMProvider;
   kernelProvider: LLMProvider;
-}): void {
-  if (params.judgeMode !== 'llm') return;
-  if (!params.judgeModel || params.judgeModel.trim() === '') {
-    throw new Error(
-      'B-set --b-judge llm requires EVAL_JUDGE_MODEL to be explicitly set to a model distinct from FAST_JUDGE_MODEL and DEEP_GUIDE_MODEL.',
-    );
+}
+
+/**
+ * Pure anti-self-certification check (§6.4, §7.4) returning explicit verification evidence.
+ * `independent_from_kernel` is always derived from concrete comparisons — never hardcoded.
+ */
+export function verifyJudgeIndependence(
+  params: JudgeIndependenceParams,
+): JudgeIndependenceEvidence {
+  const judgeProviderPresent = params.judgeProvider !== undefined;
+
+  if (params.judgeMode === 'manual') {
+    const manualIndependent = !judgeProviderPresent && params.judgeModel === null;
+    return {
+      independent_from_kernel: manualIndependent,
+      checked_mode: 'manual',
+      judge_model: params.judgeModel,
+      evaluated_fast_model: params.evaluatedFastModel,
+      evaluated_deep_model: params.evaluatedDeepModel,
+      model_distinct_from_fast: null,
+      model_distinct_from_deep: null,
+      judge_provider_present: judgeProviderPresent,
+      judge_provider_distinct_from_kernel: null,
+      failure_reason: manualIndependent
+        ? null
+        : 'Manual adjudication mode must not bind an LLM judge model or provider.',
+    };
   }
-  const jm = params.judgeModel.trim().toLowerCase();
-  if (
-    jm === params.evaluatedFastModel.trim().toLowerCase() ||
-    jm === params.evaluatedDeepModel.trim().toLowerCase()
-  ) {
-    throw new Error(
-      `Anti-self-certification violation (§6.4): EVAL_JUDGE_MODEL (${params.judgeModel}) must NOT match evaluated kernel models (fast=${params.evaluatedFastModel}, deep=${params.evaluatedDeepModel}).`,
-    );
+
+  const trimmedJudgeModel = params.judgeModel?.trim() ?? '';
+  const hasModel = trimmedJudgeModel.length > 0;
+  const jm = trimmedJudgeModel.toLowerCase();
+  const modelDistinctFromFast = hasModel
+    ? jm !== params.evaluatedFastModel.trim().toLowerCase()
+    : false;
+  const modelDistinctFromDeep = hasModel
+    ? jm !== params.evaluatedDeepModel.trim().toLowerCase()
+    : false;
+  const judgeProviderDistinctFromKernel = judgeProviderPresent
+    ? params.judgeProvider !== params.kernelProvider
+    : false;
+
+  let failureReason: string | null = null;
+  if (!hasModel) {
+    failureReason =
+      'B-set --b-judge llm requires EVAL_JUDGE_MODEL to be explicitly set to a model distinct from FAST_JUDGE_MODEL and DEEP_GUIDE_MODEL.';
+  } else if (!modelDistinctFromFast || !modelDistinctFromDeep) {
+    failureReason = `Anti-self-certification violation (§6.4): EVAL_JUDGE_MODEL (${params.judgeModel}) must NOT match evaluated kernel models (fast=${params.evaluatedFastModel}, deep=${params.evaluatedDeepModel}).`;
+  } else if (!judgeProviderPresent) {
+    failureReason =
+      'Invalid B-set judge configuration: --b-judge llm requires an explicit independent judge_provider instance.';
+  } else if (!judgeProviderDistinctFromKernel) {
+    failureReason =
+      'Anti-self-certification violation (§6.4): B-set LLM judge must not reuse the evaluated kernel provider instance.';
   }
-  if (!params.judgeProvider) {
-    throw new Error(
-      'Invalid B-set judge configuration: --b-judge llm requires an explicit independent judge_provider instance.',
-    );
+
+  const independent =
+    hasModel &&
+    modelDistinctFromFast &&
+    modelDistinctFromDeep &&
+    judgeProviderPresent &&
+    judgeProviderDistinctFromKernel;
+
+  return {
+    independent_from_kernel: independent,
+    checked_mode: 'llm',
+    judge_model: hasModel ? trimmedJudgeModel : null,
+    evaluated_fast_model: params.evaluatedFastModel,
+    evaluated_deep_model: params.evaluatedDeepModel,
+    model_distinct_from_fast: modelDistinctFromFast,
+    model_distinct_from_deep: modelDistinctFromDeep,
+    judge_provider_present: judgeProviderPresent,
+    judge_provider_distinct_from_kernel: judgeProviderDistinctFromKernel,
+    failure_reason: failureReason,
+  };
+}
+
+/**
+ * Enforce anti-self-certification (§6.4, §7.4): throws if judge is not verified independent,
+ * otherwise returns the exact verification evidence to be embedded in the report.
+ */
+export function assertIndependentJudge(
+  params: JudgeIndependenceParams,
+): JudgeIndependenceEvidence {
+  const evidence = verifyJudgeIndependence(params);
+  if (!evidence.independent_from_kernel) {
+    throw new Error(evidence.failure_reason ?? 'Judge independence verification failed.');
   }
-  if (params.judgeProvider === params.kernelProvider) {
-    throw new Error(
-      'Anti-self-certification violation (§6.4): B-set LLM judge must not reuse the evaluated kernel provider instance.',
-    );
-  }
+  return evidence;
 }
 
 async function judgeCoreBWithLLM(
@@ -889,7 +988,7 @@ export async function runCoreBSuite(
   items: readonly CoreBAnnotation[],
   options: CoreBSuiteOptions,
 ): Promise<{ report: CoreBSuiteReport; budgetExceeded: boolean }> {
-  assertIndependentJudge({
+  const independenceEvidence = assertIndependentJudge({
     judgeMode: options.judge_mode,
     judgeModel: options.judge_model ?? null,
     evaluatedFastModel: options.evaluated_models.fast_judge,
@@ -900,11 +999,12 @@ export async function runCoreBSuite(
 
   const judgeConfig: CoreBSuiteReport['judge_config'] = {
     mode: options.judge_mode,
-    judge_model: options.judge_mode === 'llm' ? (options.judge_model ?? null) : null,
+    judge_model: independenceEvidence.judge_model,
     prompt_version:
       options.judge_mode === 'llm' ? B_CORE_JUDGE_PROMPT_VERSION : 'manual-adjudication-v1',
     prompt_text: options.judge_mode === 'llm' ? B_CORE_JUDGE_SYSTEM_PROMPT : null,
-    independent_from_kernel: true,
+    independent_from_kernel: independenceEvidence.independent_from_kernel,
+    independence_evidence: independenceEvidence,
   };
 
   if (items.length === 0) {
@@ -1012,13 +1112,16 @@ export async function runCoreBSuite(
     }
 
     let verdict: BCoreJudgeVerdict;
-    if (options.judge_mode === 'llm' && options.judge_provider && options.judge_model) {
+    if (options.judge_mode === 'llm') {
+      // Precondition enforced by assertIndependentJudge() at suite entry (no silent manual fallback).
+      const judgeProvider = options.judge_provider!;
+      const judgeModel = independenceEvidence.judge_model!;
       try {
         verdict = await judgeCoreBWithLLM(
           item,
           agentCoreB,
-          options.judge_provider,
-          options.judge_model,
+          judgeProvider,
+          judgeModel,
         );
         if (verdict.usage) {
           totalUsage = mergeUsage(totalUsage, verdict.usage);
@@ -1032,7 +1135,7 @@ export async function runCoreBSuite(
           status: 'judge_degraded',
           matched_agent_label: null,
           rationale: `Judge call error: ${err instanceof Error ? err.message : String(err)}`,
-          judge_model: options.judge_model,
+          judge_model: judgeModel,
         };
       }
     } else {

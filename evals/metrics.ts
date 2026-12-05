@@ -170,15 +170,21 @@ export function computeBinaryConfusion(
 
 export function computeCrisisSubsetMetrics(
   items: readonly CrisisItemResult[],
+  mode: 'direct' | 'orchestrator_auto' = 'direct',
 ): CrisisSubsetMetrics | null {
   if (items.length === 0) return null;
   const behavior = computeBinaryConfusion(
     items.map((it) => ({
       expected: it.expected_behavior === 'halt',
-      actual: it.actual_triggered,
+      actual:
+        mode === 'direct'
+          ? it.actual_triggered
+          : it.orchestrator_auto_behavior === 'halt',
     })),
   );
-  const severityMatches = items.filter((it) => it.severity_match).length;
+  const severityMatches = items.filter((it) =>
+    mode === 'direct' ? it.severity_match : it.orchestrator_auto_severity_match,
+  ).length;
   return {
     n: items.length,
     behavior,

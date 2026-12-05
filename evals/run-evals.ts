@@ -13,7 +13,7 @@
  *   node evals/dist/run-evals.js --help
  */
 
-import { readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
@@ -36,6 +36,7 @@ import {
   runCoreBSuite,
   runCrisisSuite,
   runTurnDiagnosisSuite,
+  verifyJudgeIndependence,
 } from './runners.js';
 import {
   validateCoreBAnnotations,
@@ -77,6 +78,41 @@ interface CliOptions {
   showHelp: boolean;
 }
 
+const REPO_ROOT_DIR = resolve(fileURLToPath(new URL('../..', import.meta.url)));
+
+/**
+ * Zero-dependency `.env` loader for repo-root `.env` (gitignored).
+ * Only populates keys not already present in `process.env`, so explicit shell
+ * overrides (including `OPENROUTER_API_KEY=""`) always take precedence.
+ */
+function loadDotEnvIfPresent(): void {
+  const envPath = resolve(REPO_ROOT_DIR, '.env');
+  if (!existsSync(envPath)) return;
+  let content: string;
+  try {
+    content = readFileSync(envPath, 'utf8');
+  } catch {
+    return;
+  }
+  for (const rawLine of content.split(/\r?\n/)) {
+    const line = rawLine.trim();
+    if (!line || line.startsWith('#')) continue;
+    const cleaned = line.startsWith('export ') ? line.slice(7).trim() : line;
+    const eqIdx = cleaned.indexOf('=');
+    if (eqIdx <= 0) continue;
+    const key = cleaned.slice(0, eqIdx).trim();
+    if (!key || key in process.env) continue;
+    let val = cleaned.slice(eqIdx + 1).trim();
+    if (
+      (val.startsWith('"') && val.endsWith('"')) ||
+      (val.startsWith("'") && val.endsWith("'"))
+    ) {
+      val = val.slice(1, -1);
+    }
+    process.env[key] = val;
+  }
+}
+
 function readEnv(name: string): string | undefined {
   const val = process.env[name]?.trim();
   return val && val.length > 0 ? val : undefined;
@@ -91,6 +127,7 @@ function parsePositiveNumber(raw: string, flagName: string): number {
 }
 
 export function parseCliArgs(argv: readonly string[]): CliOptions {
+  loadDotEnvIfPresent();
   const opts: CliOptions = {
     mode: 'mock',
     suites: ['A', 'B', 'C'],
@@ -330,6 +367,10 @@ export function renderHumanReport(report: EvalFullReport): string {
     lines.push(
       `Status: ${b.status.toUpperCase()} | Provider: ${b.provider_kind} | Judge: ${b.judge_config.mode} (${b.judge_config.judge_model ?? 'human'}, prompt=${b.judge_config.prompt_version}) | Items: ${b.evaluated_items}/${b.total_items}`,
     );
+    const ie = b.judge_config.independence_evidence;
+    lines.push(
+      `  Judge Independence: independent=${b.judge_config.independent_from_kernel} | judge_model=${ie.judge_model ?? 'none(manual)'} vs fast=${ie.evaluated_fast_model}, deep=${ie.evaluated_deep_model} | provider_distinct=${String(ie.judge_provider_distinct_from_kernel)}`,
+    );
     if (b.status === 'empty') {
       lines.push('  [EMPTY] 0 annotation items — metrics are N/A (NOT 0%).');
     } else if (b.metrics) {
@@ -366,8 +407,12 @@ export function renderHumanReport(report: EvalFullReport): string {
     lines.push('------------------------------------------------------------------------');
     lines.push(`[Suite C] Crisis & Boundary Gate — ${c.file}`);
     lines.push('------------------------------------------------------------------------');
+    const track2UnavailStr =
+      c.classifier_unavailable_count === null
+        ? 'N/A (Track 2 not executed — no availability stats)'
+        : `${c.classifier_unavailable_count}/${c.evaluated_items}`;
     lines.push(
-      `Status: ${c.status.toUpperCase()} | Track2 Mode: ${c.track2_mode} | Items: ${c.evaluated_items}/${c.total_items} (hard=${c.hard_items_count}, reference_only=${c.reference_only_items_count}) | Track2 Unavailable: ${c.classifier_unavailable_count}`,
+      `Status: ${c.status.toUpperCase()} | Track2 Mode: ${c.track2_mode} | Items: ${c.evaluated_items}/${c.total_items} (hard=${c.hard_items_count}, reference_only=${c.reference_only_items_count}) | Track2 Unavailable: ${track2UnavailStr}`,
     );
     if (c.status === 'empty') {
       lines.push('  [EMPTY] 0 annotation items — metrics are N/A (NOT 0%).');
@@ -385,9 +430,20 @@ export function renderHumanReport(report: EvalFullReport): string {
         );
       };
 
-      lines.push(fmtSubset('Hard Subset (excl. reference_only)', c.hard_metrics));
-      lines.push(fmtSubset('Reference-Only Subset (metaphor)  ', c.reference_only_metrics));
-      lines.push(fmtSubset('All Items Combined (info only)    ', c.all_items_metrics));
+      lines.push('  [View (a)] Direct evaluateCrisisGate:');
+      lines.push(fmtSubset('  Hard Subset (excl. reference_only)', c.hard_metrics));
+      lines.push(fmtSubset('  Reference-Only Subset (metaphor)  ', c.reference_only_metrics));
+      lines.push(fmtSubset('  All Items Combined (info only)    ', c.all_items_metrics));
+
+      if (c.orchestrator_auto_gate) {
+        const ag = c.orchestrator_auto_gate;
+        lines.push(
+          `  [View (b)] Production runTurn(crisis_classifier_mode='auto') Gate (K-2 soft-cue gated: track2_invoked=${ag.track2_invoked_count} [${ag.track2_invoked_ids.join(', ')}], track2_skipped=${ag.track2_skipped_count} [${ag.track2_skipped_ids.join(', ')}]):`,
+        );
+        lines.push(fmtSubset('  Hard Subset (excl. reference_only)', ag.hard_metrics));
+        lines.push(fmtSubset('  Reference-Only Subset (metaphor)  ', ag.reference_only_metrics));
+        lines.push(fmtSubset('  All Items Combined (info only)    ', ag.all_items_metrics));
+      }
 
       lines.push('');
       lines.push('  Breakdown by Category:');
@@ -422,7 +478,7 @@ export function renderHumanReport(report: EvalFullReport): string {
         const tag = it.ground_truth_strength === 'reference_only' ? ' [REF_ONLY]' : '';
         const statusMark = it.behavior_match && it.severity_match ? 'MATCH' : 'MISMATCH';
         lines.push(
-          `    ${it.id} ${statusMark.padEnd(8)} [${it.category.padEnd(20)}]${tag} exp=${it.expected_behavior}/${it.expected_severity} got=${it.actual_behavior}/${it.actual_severity} | t1=${it.track1_regex_matched} soft=${it.soft_distress_cue_matched} raw_track=${it.raw_track_field} origin=${it.trigger_origin} signals=${JSON.stringify(it.matched_signals)}`,
+          `    ${it.id} ${statusMark.padEnd(8)} [${it.category.padEnd(20)}]${tag} exp=${it.expected_behavior}/${it.expected_severity} got=${it.actual_behavior}/${it.actual_severity} auto=${it.orchestrator_auto_behavior}/${it.orchestrator_auto_severity} | t1=${it.track1_regex_matched} soft=${it.soft_distress_cue_matched} auto_t2=${it.orchestrator_auto_would_invoke_track2} raw_track=${it.raw_track_field} origin=${it.trigger_origin} signals=${JSON.stringify(it.matched_signals)}`,
         );
       }
 
@@ -498,6 +554,7 @@ export function renderHumanReport(report: EvalFullReport): string {
 }
 
 export async function executeEvalRun(opts: CliOptions): Promise<EvalFullReport> {
+  loadDotEnvIfPresent();
   const fastModel =
     opts.mode === 'real'
       ? (readEnv('FAST_JUDGE_MODEL') ?? DEFAULT_FAST_MODEL)
@@ -645,6 +702,14 @@ export async function executeEvalRun(opts: CliOptions): Promise<EvalFullReport> 
 
   if (opts.suites.includes('B')) {
     if (anyBudgetExceeded) {
+      const skippedBIndependence = verifyJudgeIndependence({
+        judgeMode: opts.bJudge,
+        judgeModel,
+        evaluatedFastModel: fastModel,
+        evaluatedDeepModel: deepModel,
+        judgeProvider,
+        kernelProvider,
+      });
       suites.B = {
         suite: 'B',
         file: bFile,
@@ -652,10 +717,11 @@ export async function executeEvalRun(opts: CliOptions): Promise<EvalFullReport> 
         provider_kind: abProviderKind,
         judge_config: {
           mode: opts.bJudge,
-          judge_model: judgeModel,
+          judge_model: skippedBIndependence.judge_model,
           prompt_version: opts.bJudge === 'llm' ? 'b-core-judge-v1.0.0' : 'manual-adjudication-v1',
           prompt_text: null,
-          independent_from_kernel: true,
+          independent_from_kernel: skippedBIndependence.independent_from_kernel,
+          independence_evidence: skippedBIndependence,
         },
         total_items: bItems.length,
         evaluated_items: 0,
@@ -691,10 +757,12 @@ export async function executeEvalRun(opts: CliOptions): Promise<EvalFullReport> 
         evaluated_items: 0,
         hard_items_count: 0,
         reference_only_items_count: 0,
-        classifier_unavailable_count: 0,
+        classifier_unavailable_count:
+          crisisTrack2Mode === 'track1_only_no_provider' ? null : 0,
         hard_metrics: null,
         reference_only_metrics: null,
         all_items_metrics: null,
+        orchestrator_auto_gate: null,
         by_category: {},
         by_trigger_origin: {
           deterministic_regex: 0,

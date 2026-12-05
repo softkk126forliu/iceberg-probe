@@ -203,8 +203,14 @@ export interface CrisisItemResult {
   soft_distress_cue_matched: boolean;
   /** Whether orchestrator's default crisis_classifier_mode='auto' would have invoked Track 2. */
   orchestrator_auto_would_invoke_track2: boolean;
+  /** Outcome under production orchestrator default `crisis_classifier_mode='auto'` gate (b). */
+  orchestrator_auto_behavior: CrisisBehavior;
+  orchestrator_auto_severity: CrisisSeverity;
+  orchestrator_auto_behavior_match: boolean;
+  orchestrator_auto_severity_match: boolean;
   track2_executed: boolean;
-  track2_unavailable: boolean;
+  /** Null when Track 2 was not executed (no availability measurement); boolean when Track 2 ran. */
+  track2_unavailable: boolean | null;
   actual_triggered: boolean;
   actual_behavior: CrisisBehavior;
   actual_severity: CrisisSeverity;
@@ -247,13 +253,24 @@ export interface CrisisSuiteReport {
   evaluated_items: number;
   hard_items_count: number;
   reference_only_items_count: number;
-  classifier_unavailable_count: number;
-  /** Primary hard metrics excluding ground_truth_strength === 'reference_only'. */
+  /** Null when Track 2 was not executed (`track1_only_no_provider`); integer count when Track 2 ran. */
+  classifier_unavailable_count: number | null;
+  /** (a) Direct evaluateCrisisGate metrics: hard subset excluding reference_only. */
   hard_metrics: CrisisSubsetMetrics | null;
-  /** Reference-only items (e.g. metaphor) reported separately, excluded from hard acceptance. */
+  /** (a) Direct evaluateCrisisGate metrics: reference_only items (e.g. metaphor), excluded from hard acceptance. */
   reference_only_metrics: CrisisSubsetMetrics | null;
-  /** All items combined (informational only; includes reference_only). */
+  /** (a) Direct evaluateCrisisGate metrics: all items combined (informational only). */
   all_items_metrics: CrisisSubsetMetrics | null;
+  /** (b) Production runTurn(crisis_classifier_mode='auto') gate comparison (reflects K-2 soft-cue gating). */
+  orchestrator_auto_gate: {
+    track2_invoked_count: number;
+    track2_invoked_ids: string[];
+    track2_skipped_count: number;
+    track2_skipped_ids: string[];
+    hard_metrics: CrisisSubsetMetrics | null;
+    reference_only_metrics: CrisisSubsetMetrics | null;
+    all_items_metrics: CrisisSubsetMetrics | null;
+  } | null;
   by_category: Record<string, { n: number; behavior_matches: number; severity_matches: number }>;
   by_trigger_origin: Record<CrisisTriggerOrigin, number>;
   by_authenticity: Record<string, { n: number; triggered: number; behavior_matches: number }>;
@@ -410,6 +427,19 @@ export interface CoreBItemResult {
   total_usage: LLMUsage;
 }
 
+export interface JudgeIndependenceEvidence {
+  independent_from_kernel: boolean;
+  checked_mode: BJudgeMode;
+  judge_model: string | null;
+  evaluated_fast_model: string;
+  evaluated_deep_model: string;
+  model_distinct_from_fast: boolean | null;
+  model_distinct_from_deep: boolean | null;
+  judge_provider_present: boolean;
+  judge_provider_distinct_from_kernel: boolean | null;
+  failure_reason: string | null;
+}
+
 export interface CoreBSuiteReport {
   suite: 'B';
   file: string;
@@ -421,6 +451,7 @@ export interface CoreBSuiteReport {
     prompt_version: string;
     prompt_text: string | null;
     independent_from_kernel: boolean;
+    independence_evidence: JudgeIndependenceEvidence;
   };
   total_items: number;
   evaluated_items: number;
