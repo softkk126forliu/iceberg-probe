@@ -460,7 +460,7 @@ test('Group B (#1): Upgrading v2 DB with legacy sessions to v3 backfills runtime
     const { baseUrl } = await srv.listen(0);
 
     try {
-      assert.equal(srv.db.schemaVersion(), 3);
+      assert.ok(srv.db.schemaVersion() >= 3);
       const rawV3 = srv.db.getTestOnlyRawHandle();
 
       // All 3 legacy sessions MUST have backfilled runtime rows satisfying CHECK (history_purge_after > history_expires_at)

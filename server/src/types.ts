@@ -324,3 +324,165 @@ export interface UsageAggregateSummary {
   estimated_cost_usd: number;
 }
 
+// ============================================================================
+// Step 3c: Respondent Approval, PII Redaction, Delivery & Initiator Dashboard
+// ============================================================================
+
+export type PIICategory =
+  | 'phone'
+  | 'email'
+  | 'id_number'
+  | 'contact_handle'
+  | 'employee_id'
+  | 'person_name'
+  | 'company_name'
+  | 'location'
+  | 'verbatim_quote';
+
+export interface PIIFinding {
+  category: PIICategory;
+  placeholder: string;
+  source: 'deterministic' | 'known_list' | 'heuristic';
+  field: string;
+}
+
+/**
+ * Initiator-facing approved brief payload stored in `sessions.approved_brief_json`.
+ *
+ * Security invariants:
+ *  - ZERO raw dialogue history, ZERO `user_quote`, ZERO unapproved/hidden nodes.
+ *  - ZERO internal node keys/IDs, ZERO node counts, ZERO hidden-node counts, ZERO edit versions,
+ *    ZERO redaction counts (prevents existence side-channels between sessions with vs without hidden nodes).
+ *  - Strictly verified through `@iceberg/agent-core`'s `checkBriefGuardrails()` (R6) and R10 neutralization.
+ */
+export interface ApprovedBriefPayload {
+  schema_version: 1;
+  topic: string;
+  convergence_status: ConvergenceStatus;
+  low_confidence_warning: boolean;
+  core_demands: Array<{
+    label: string;
+    confidence: number;
+  }>;
+  background_assumptions: string[];
+  unresolved_tensions: string[];
+  communication_notes: string[];
+  markdown: string;
+  disclaimer: string;
+}
+
+export interface NodeApprovalDecisionInput {
+  node_key: string;
+  share_approved: boolean;
+  edited_label?: string;
+}
+
+export interface ApprovalPreviewInput {
+  node_decisions: NodeApprovalDecisionInput[];
+  known_names?: string[];
+  known_companies?: string[];
+}
+
+export interface ApprovalSubmitInput extends ApprovalPreviewInput {
+  explicit_consent: boolean;
+  confirm_pii_redactions?: boolean;
+  workplace_double_confirm?: boolean;
+  expected_state_version?: number;
+}
+
+export interface ComplianceNotice {
+  history_retention_hours: number;
+  delivery_retention_days: number;
+  raw_dialogue_shared: false;
+  consent_model: 'explicit_per_node_opt_in_with_withdrawal';
+  cross_border_note: string;
+  sensitive_info_note: string;
+  /** R18: Honest legal review status — NEVER claims legal/compliance sign-off. */
+  legal_review_status: 'pending_legal_review';
+}
+
+export interface RespondentApprovalNodeView {
+  node_key: string;
+  node_type: 'surface_A' | 'defense_shell' | 'assumption' | 'tension' | 'core_B';
+  label: string;
+  confidence: number;
+  status: NodeStatus;
+  source: NodeSource;
+  version: number;
+  share_approved: boolean;
+  /** R10 notice for defense_shell nodes explaining default hiding and neutralization. */
+  r10_notice: string | null;
+}
+
+export interface RespondentApprovalStateResponse {
+  session_id: string;
+  phase: SessionPhase;
+  approval_status: ApprovalStatus;
+  state_version: number;
+  workplace_delegated: boolean;
+  workplace_notice: string | null;
+  workplace_double_confirm_required: boolean;
+  compliance_notice: ComplianceNotice;
+  nodes: RespondentApprovalNodeView[];
+  approved_brief: ApprovedBriefPayload | null;
+}
+
+export interface RespondentApprovalPreviewResponse {
+  session_id: string;
+  workplace_delegated: boolean;
+  workplace_double_confirm_required: boolean;
+  pii_review_required: boolean;
+  pii_findings: PIIFinding[];
+  guardrail_passed: boolean;
+  guardrail_violations: Array<{ code: string; message: string }>;
+  /** WYSIWYG: exact redacted payload that the initiator will see if approved. */
+  preview: ApprovedBriefPayload;
+}
+
+export interface RespondentApprovalSubmitResponse {
+  session_id: string;
+  approval_status: 'approved';
+  approved_at: string;
+  state_version: number;
+  approved_brief: ApprovedBriefPayload;
+}
+
+export interface RespondentApprovalWithdrawResponse {
+  session_id: string;
+  approval_status: 'unapproved';
+  withdrawn_at: string;
+  state_version: number;
+}
+
+export type DashboardProgressStatus = 'pending' | 'in_progress' | 'delivered';
+
+export interface DashboardProbeItem {
+  probe_id: string;
+  topic: string;
+  probe_status: ProbeStatus;
+  workplace_delegated: boolean;
+  progress_status: DashboardProgressStatus;
+  progress_label: '待填写' | '梳理中' | '已回传';
+  has_approved_brief: boolean;
+  approved_at: string | null;
+  created_at: string;
+  expires_at: string;
+}
+
+export interface InitiatorBriefResponse {
+  probe_id: string;
+  topic: string;
+  workplace_delegated: boolean;
+  approved_at: string;
+  brief: ApprovedBriefPayload;
+}
+
+export interface DashboardSearchResultItem {
+  probe_id: string;
+  topic: string;
+  workplace_delegated: boolean;
+  approved_at: string;
+  brief: ApprovedBriefPayload;
+}
+
+
