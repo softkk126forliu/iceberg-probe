@@ -15,6 +15,7 @@ import {
   type CrisisClassifierMode,
   type LLMProvider,
 } from '@iceberg/agent-core';
+import { SessionApprovalService } from './approval.js';
 import {
   InvalidEncryptionConfigError,
   resolveHistoryEncryptionKey,
@@ -24,6 +25,7 @@ import {
   ServerDatabase,
   UnsupportedNodeRuntimeError,
 } from './db.js';
+import { SessionTurnLock } from './quota.js';
 import { createRequestHandler } from './routes.js';
 import { SessionDialogueService } from './session.js';
 import { SERVER_EXIT_CODES, type QuotaConfig } from './types.js';
@@ -33,6 +35,8 @@ export * from './crypto.js';
 export * from './db.js';
 export * from './quota.js';
 export * from './session.js';
+export * from './delivery.js';
+export * from './approval.js';
 export * from './routes.js';
 
 export interface CreateServerOptions {
@@ -43,11 +47,13 @@ export interface CreateServerOptions {
   quotaConfig?: Partial<QuotaConfig>;
   historyEncryptionSecret?: string;
   crisisClassifierMode?: CrisisClassifierMode;
+  deliveryRetentionDays?: number;
 }
 
 export interface IcebergServerHandle {
   db: ServerDatabase;
   dialogueService: SessionDialogueService;
+  approvalService: SessionApprovalService;
   httpServer: Server;
   listen: (port?: number, host?: string) => Promise<{ host: string; port: number; baseUrl: string }>;
   close: () => Promise<void>;
@@ -55,8 +61,9 @@ export interface IcebergServerHandle {
 
 export function createIcebergServer(options: CreateServerOptions = {}): IcebergServerHandle {
   const effectiveDbPath = options.dbPath ?? ':memory:';
-  // Enforce deployment encryption key contract BEFORE opening persistent SQLite files (#6).
-  resolveHistoryEncryptionKey({
+  // Enforce deployment encryption key contract BEFORE opening persistent SQLite files (#6),
+  // and share the single resolved 32-byte key across dialogue + approval services (critical for :memory:).
+  const sharedEncryptionKey = resolveHistoryEncryptionKey({
     dbPath: effectiveDbPath,
     secret: options.historyEncryptionSecret,
   });
@@ -66,11 +73,23 @@ export function createIcebergServer(options: CreateServerOptions = {}): IcebergS
     autoMigrate: true,
   });
 
+  const sharedTurnLock = new SessionTurnLock();
+
   const dialogueService = new SessionDialogueService(db, {
     provider: options.provider,
     quotaConfig: options.quotaConfig,
-    historyEncryptionSecret: options.historyEncryptionSecret,
+    historyEncryptionKey: sharedEncryptionKey,
     crisisClassifierMode: options.crisisClassifierMode,
+    sharedTurnLock,
+    nowIso: options.nowIso,
+  });
+
+  const approvalService = new SessionApprovalService(db, {
+    historyEncryptionKey: sharedEncryptionKey,
+    historyRetentionHours: options.quotaConfig?.history_retention_hours,
+    deliveryRetentionDays: options.deliveryRetentionDays,
+    leaseTtlSeconds: options.quotaConfig?.lease_ttl_seconds,
+    sharedTurnLock,
     nowIso: options.nowIso,
   });
 
@@ -80,6 +99,7 @@ export function createIcebergServer(options: CreateServerOptions = {}): IcebergS
       return dynamicBaseUrl;
     },
     dialogueService,
+    approvalService,
   });
 
   const httpServer = createServer((req, res) => {
@@ -89,6 +109,7 @@ export function createIcebergServer(options: CreateServerOptions = {}): IcebergS
   return {
     db,
     dialogueService,
+    approvalService,
     httpServer,
     listen(port = 8787, host = '127.0.0.1') {
       return new Promise((resolveListen, rejectListen) => {

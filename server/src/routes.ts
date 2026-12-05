@@ -14,6 +14,7 @@
  */
 
 import type { IncomingMessage, ServerResponse } from 'node:http';
+import { SessionApprovalService } from './approval.js';
 import {
   DEFAULT_PROBE_TTL_HOURS,
   DEFAULT_RETENTION_DAYS,
@@ -24,7 +25,13 @@ import {
 } from './db.js';
 import { CLOSING_MESSAGES } from './quota.js';
 import { SessionDialogueService } from './session.js';
-import { NON_MEDICAL_DISCLAIMER, type FlowMode } from './types.js';
+import {
+  NON_MEDICAL_DISCLAIMER,
+  type ApprovalPreviewInput,
+  type ApprovalSubmitInput,
+  type FlowMode,
+  type NodeApprovalDecisionInput,
+} from './types.js';
 
 const MAX_BODY_BYTES = 16 * 1024;
 const MAX_TURN_TEXT_CHARS = 2000;
@@ -53,6 +60,22 @@ const FORBIDDEN_INJECTION_KEYS = new Set([
 ]);
 
 const TURN_ALLOWED_KEYS = new Set(['text']);
+
+const APPROVAL_PREVIEW_ALLOWED_KEYS = new Set([
+  'node_decisions',
+  'known_names',
+  'known_companies',
+]);
+
+const APPROVAL_SUBMIT_ALLOWED_KEYS = new Set([
+  'node_decisions',
+  'explicit_consent',
+  'confirm_pii_redactions',
+  'workplace_double_confirm',
+  'known_names',
+  'known_companies',
+  'expected_state_version',
+]);
 
 const CREATE_PROBE_ALLOWED_KEYS = new Set([
   'topic',
@@ -307,6 +330,54 @@ export interface RouterOptions {
   publicBaseUrl?: string;
   /** Optional Step 3b dialogue service; instantiated with default options if omitted. */
   dialogueService?: SessionDialogueService;
+  /** Optional Step 3c approval service; instantiated with default options if omitted. */
+  approvalService?: SessionApprovalService;
+}
+
+function validateNodeDecisionsArray(
+  raw: unknown,
+): { ok: true; value: NodeApprovalDecisionInput[] } | { ok: false; message: string } {
+  if (!Array.isArray(raw)) {
+    return { ok: false, message: 'node_decisions must be an array' };
+  }
+  if (raw.length > 100) {
+    return { ok: false, message: 'node_decisions exceeds maximum length (100)' };
+  }
+  const out: NodeApprovalDecisionInput[] = [];
+  for (const item of raw) {
+    if (!item || typeof item !== 'object' || Array.isArray(item)) {
+      return { ok: false, message: 'Each item in node_decisions must be an object' };
+    }
+    const obj = item as Record<string, unknown>;
+    for (const k of Object.keys(obj)) {
+      if (k !== 'node_key' && k !== 'share_approved' && k !== 'edited_label') {
+        return { ok: false, message: `Disallowed field "${k}" in node_decisions item` };
+      }
+    }
+    if (typeof obj.node_key !== 'string' || obj.node_key.trim().length === 0) {
+      return { ok: false, message: 'node_decisions[].node_key must be a non-empty string' };
+    }
+    if (typeof obj.share_approved !== 'boolean') {
+      return { ok: false, message: 'node_decisions[].share_approved must be a boolean' };
+    }
+    if (obj.edited_label !== undefined && typeof obj.edited_label !== 'string') {
+      return { ok: false, message: 'node_decisions[].edited_label must be a string when provided' };
+    }
+    out.push({
+      node_key: obj.node_key.trim(),
+      share_approved: obj.share_approved,
+      ...(obj.edited_label !== undefined ? { edited_label: obj.edited_label } : {}),
+    });
+  }
+  return { ok: true, value: out };
+}
+
+function validateStringList(raw: unknown, field: string): { ok: true; value?: string[] } | { ok: false; message: string } {
+  if (raw === undefined) return { ok: true, value: undefined };
+  if (!Array.isArray(raw) || raw.length > 50 || raw.some((v) => typeof v !== 'string' || v.length > 80)) {
+    return { ok: false, message: `${field} must be an array of up to 50 strings (<= 80 chars each)` };
+  }
+  return { ok: true, value: raw as string[] };
 }
 
 /**
@@ -319,6 +390,7 @@ export function createRequestHandler(
   const getBaseUrl = (): string =>
     (options.publicBaseUrl ?? 'http://127.0.0.1:8787').replace(/\/+$/, '');
   const dialogue = options.dialogueService ?? new SessionDialogueService(db);
+  const approval = options.approvalService ?? new SessionApprovalService(db);
 
   function requireInitiatorAuth(
     req: IncomingMessage,
@@ -392,9 +464,11 @@ export function createRequestHandler(
     const method = (req.method ?? 'GET').toUpperCase();
     const rawUrl = req.url ?? '/';
 
+    let parsedUrl: URL;
     let pathname: string;
     try {
-      pathname = new URL(rawUrl, 'http://localhost').pathname;
+      parsedUrl = new URL(rawUrl, 'http://localhost');
+      pathname = parsedUrl.pathname;
     } catch {
       sendJson(res, 400, { error: 'invalid_url', message: 'Malformed request URL' });
       return;
@@ -1124,6 +1198,650 @@ export function createRequestHandler(
         if (!auth) return;
         const usage = db.getInitiatorUsageSummary(auth.initiator_id);
         sendJson(res, 200, { usage });
+        return;
+      }
+
+      // ----------------------------------------------------------------------
+      // Step 3c Respondent Approval Endpoints (Bearer ics_...)
+      // ----------------------------------------------------------------------
+
+      // GET /api/sessions/:sessionId/approval — Inspect editable nodes, R7 & compliance notices
+      const approvalStateMatch = pathname.match(/^\/api\/sessions\/([^/]+)\/approval$/);
+      if (method === 'GET' && approvalStateMatch) {
+        const sessionId = safeDecodeParam(approvalStateMatch[1]!);
+        if (!sessionId) {
+          sendUniformNotFound(res);
+          return;
+        }
+        const authHeader =
+          typeof req.headers.authorization === 'string' ? req.headers.authorization : undefined;
+        const outcome = approval.getApprovalState(sessionId, authHeader);
+        if (outcome.kind === 'auth_failed' || outcome.kind === 'not_found') {
+          db.appendAuditLog({
+            event_type: 'session_access_denied',
+            outcome: 'denied',
+            initiator_id: outcome.initiator_id ?? null,
+            probe_id: outcome.probe_id ?? null,
+            session_id: sessionId,
+            source_ip: ctx.sourceIp,
+            user_agent: ctx.userAgent,
+            reason: outcome.reason,
+          });
+          sendUniformNotFound(res);
+          return;
+        }
+        if (outcome.kind === 'crisis_halted') {
+          db.appendAuditLog({
+            event_type: 'session_access_denied',
+            outcome: 'denied',
+            initiator_id: outcome.initiator_id,
+            probe_id: outcome.probe_id,
+            session_id: sessionId,
+            source_ip: ctx.sourceIp,
+            user_agent: ctx.userAgent,
+            reason: 'approval_denied_crisis',
+          });
+          sendJson(res, 409, {
+            error: 'crisis_halted',
+            message: '为了你的安全，本次梳理已暂停，无法进入核准或回传流程。',
+            hotlines: outcome.hotlines,
+            deliverables: null,
+            disclaimer: NON_MEDICAL_DISCLAIMER,
+          });
+          return;
+        }
+        db.appendAuditLog({
+          event_type: 'session_access',
+          outcome: 'success',
+          initiator_id: outcome.initiator_id,
+          probe_id: outcome.probe_id,
+          session_id: sessionId,
+          source_ip: ctx.sourceIp,
+          user_agent: ctx.userAgent,
+          reason: 'approval_state_read',
+        });
+        sendJson(res, 200, outcome.response);
+        return;
+      }
+
+      // POST /api/sessions/:sessionId/approval/preview — Option A WYSIWYG dry-run preview
+      const approvalPreviewMatch = pathname.match(/^\/api\/sessions\/([^/]+)\/approval\/preview$/);
+      if (method === 'POST' && approvalPreviewMatch) {
+        const sessionId = safeDecodeParam(approvalPreviewMatch[1]!);
+        if (!sessionId) {
+          sendUniformNotFound(res);
+          return;
+        }
+        const body = await readJsonObjectBody(req);
+        const keyCheck = checkAllowedBodyKeys(body, APPROVAL_PREVIEW_ALLOWED_KEYS);
+        if (!keyCheck.ok) {
+          if (keyCheck.hasForbiddenInjection) {
+            db.appendAuditLog({
+              event_type: 'unauthorized_access_attempt',
+              outcome: 'denied',
+              session_id: sessionId,
+              source_ip: ctx.sourceIp,
+              user_agent: ctx.userAgent,
+              reason: 'forbidden_body_field_injection',
+            });
+          }
+          sendJson(res, 400, {
+            error: 'invalid_request',
+            message: 'Request body contains disallowed or unrecognized fields',
+          });
+          return;
+        }
+        const decisionsCheck = validateNodeDecisionsArray(body.node_decisions);
+        if (!decisionsCheck.ok) {
+          sendJson(res, 400, { error: 'invalid_request', message: decisionsCheck.message });
+          return;
+        }
+        const knownNamesCheck = validateStringList(body.known_names, 'known_names');
+        if (!knownNamesCheck.ok) {
+          sendJson(res, 400, { error: 'invalid_request', message: knownNamesCheck.message });
+          return;
+        }
+        const knownCompaniesCheck = validateStringList(body.known_companies, 'known_companies');
+        if (!knownCompaniesCheck.ok) {
+          sendJson(res, 400, { error: 'invalid_request', message: knownCompaniesCheck.message });
+          return;
+        }
+        const previewInput: ApprovalPreviewInput = {
+          node_decisions: decisionsCheck.value,
+          known_names: knownNamesCheck.value,
+          known_companies: knownCompaniesCheck.value,
+        };
+        const authHeader =
+          typeof req.headers.authorization === 'string' ? req.headers.authorization : undefined;
+        const outcome = approval.previewApproval(sessionId, authHeader, previewInput);
+        if (outcome.kind === 'auth_failed' || outcome.kind === 'not_found') {
+          db.appendAuditLog({
+            event_type: 'session_access_denied',
+            outcome: 'denied',
+            initiator_id: outcome.initiator_id ?? null,
+            probe_id: outcome.probe_id ?? null,
+            session_id: sessionId,
+            source_ip: ctx.sourceIp,
+            user_agent: ctx.userAgent,
+            reason: outcome.reason,
+          });
+          sendUniformNotFound(res);
+          return;
+        }
+        if (outcome.kind === 'crisis_halted') {
+          db.appendAuditLog({
+            event_type: 'session_access_denied',
+            outcome: 'denied',
+            initiator_id: outcome.initiator_id,
+            probe_id: outcome.probe_id,
+            session_id: sessionId,
+            source_ip: ctx.sourceIp,
+            user_agent: ctx.userAgent,
+            reason: 'approval_denied_crisis',
+          });
+          sendJson(res, 409, {
+            error: 'crisis_halted',
+            message: '为了你的安全，本次梳理已暂停，无法预览或回传简报。',
+            hotlines: outcome.hotlines,
+            deliverables: null,
+            disclaimer: NON_MEDICAL_DISCLAIMER,
+          });
+          return;
+        }
+        if (outcome.kind === 'expired') {
+          sendJson(res, 410, {
+            error: 'session_expired',
+            message: CLOSING_MESSAGES.session_expired,
+          });
+          return;
+        }
+        if (outcome.kind === 'invalid_decision') {
+          sendJson(res, 400, { error: 'invalid_request', message: outcome.message });
+          return;
+        }
+        db.appendAuditLog({
+          event_type: 'session_access',
+          outcome: 'success',
+          initiator_id: outcome.initiator_id,
+          probe_id: outcome.probe_id,
+          session_id: sessionId,
+          source_ip: ctx.sourceIp,
+          user_agent: ctx.userAgent,
+          reason: 'approval_preview',
+        });
+        sendJson(res, 200, outcome.response);
+        return;
+      }
+
+      // POST /api/sessions/:sessionId/approval — Atomic per-node edit/hide/approve commit
+      if (method === 'POST' && approvalStateMatch) {
+        const sessionId = safeDecodeParam(approvalStateMatch[1]!);
+        if (!sessionId) {
+          sendUniformNotFound(res);
+          return;
+        }
+        const body = await readJsonObjectBody(req);
+        const keyCheck = checkAllowedBodyKeys(body, APPROVAL_SUBMIT_ALLOWED_KEYS);
+        if (!keyCheck.ok) {
+          if (keyCheck.hasForbiddenInjection) {
+            db.appendAuditLog({
+              event_type: 'unauthorized_access_attempt',
+              outcome: 'denied',
+              session_id: sessionId,
+              source_ip: ctx.sourceIp,
+              user_agent: ctx.userAgent,
+              reason: 'forbidden_body_field_injection',
+            });
+          }
+          sendJson(res, 400, {
+            error: 'invalid_request',
+            message: 'Request body contains disallowed or unrecognized fields',
+          });
+          return;
+        }
+        const decisionsCheck = validateNodeDecisionsArray(body.node_decisions);
+        if (!decisionsCheck.ok) {
+          sendJson(res, 400, { error: 'invalid_request', message: decisionsCheck.message });
+          return;
+        }
+        if (typeof body.explicit_consent !== 'boolean') {
+          sendJson(res, 400, {
+            error: 'invalid_request',
+            message: 'explicit_consent must be a boolean',
+          });
+          return;
+        }
+        if (
+          body.confirm_pii_redactions !== undefined &&
+          typeof body.confirm_pii_redactions !== 'boolean'
+        ) {
+          sendJson(res, 400, {
+            error: 'invalid_request',
+            message: 'confirm_pii_redactions must be a boolean when provided',
+          });
+          return;
+        }
+        if (
+          body.workplace_double_confirm !== undefined &&
+          typeof body.workplace_double_confirm !== 'boolean'
+        ) {
+          sendJson(res, 400, {
+            error: 'invalid_request',
+            message: 'workplace_double_confirm must be a boolean when provided',
+          });
+          return;
+        }
+        if (
+          typeof body.expected_state_version !== 'number' ||
+          !Number.isInteger(body.expected_state_version) ||
+          body.expected_state_version < 1
+        ) {
+          sendJson(res, 400, {
+            error: 'invalid_request',
+            message:
+              'expected_state_version is required and must be a positive integer matching the preview snapshot state_version',
+          });
+          return;
+        }
+        const knownNamesCheck = validateStringList(body.known_names, 'known_names');
+        if (!knownNamesCheck.ok) {
+          sendJson(res, 400, { error: 'invalid_request', message: knownNamesCheck.message });
+          return;
+        }
+        const knownCompaniesCheck = validateStringList(body.known_companies, 'known_companies');
+        if (!knownCompaniesCheck.ok) {
+          sendJson(res, 400, { error: 'invalid_request', message: knownCompaniesCheck.message });
+          return;
+        }
+
+        const submitInput: ApprovalSubmitInput = {
+          node_decisions: decisionsCheck.value,
+          explicit_consent: body.explicit_consent,
+          expected_state_version: body.expected_state_version,
+          confirm_pii_redactions:
+            typeof body.confirm_pii_redactions === 'boolean'
+              ? body.confirm_pii_redactions
+              : undefined,
+          workplace_double_confirm:
+            typeof body.workplace_double_confirm === 'boolean'
+              ? body.workplace_double_confirm
+              : undefined,
+          known_names: knownNamesCheck.value,
+          known_companies: knownCompaniesCheck.value,
+        };
+
+        const authHeader =
+          typeof req.headers.authorization === 'string' ? req.headers.authorization : undefined;
+        const outcome = approval.submitApproval(sessionId, authHeader, submitInput);
+
+        if (outcome.kind === 'auth_failed' || outcome.kind === 'not_found') {
+          db.appendAuditLog({
+            event_type: 'session_access_denied',
+            outcome: 'denied',
+            initiator_id: outcome.initiator_id ?? null,
+            probe_id: outcome.probe_id ?? null,
+            session_id: sessionId,
+            source_ip: ctx.sourceIp,
+            user_agent: ctx.userAgent,
+            reason: outcome.reason,
+          });
+          sendUniformNotFound(res);
+          return;
+        }
+        if (outcome.kind === 'crisis_halted') {
+          db.appendAuditLog({
+            event_type: 'session_access_denied',
+            outcome: 'denied',
+            initiator_id: outcome.initiator_id,
+            probe_id: outcome.probe_id,
+            session_id: sessionId,
+            source_ip: ctx.sourceIp,
+            user_agent: ctx.userAgent,
+            reason: 'approval_denied_crisis',
+          });
+          sendJson(res, 409, {
+            error: 'crisis_halted',
+            message: '为了你的安全，本次梳理已暂停，任何产物均不可核准或回传。',
+            hotlines: outcome.hotlines,
+            deliverables: null,
+            disclaimer: NON_MEDICAL_DISCLAIMER,
+          });
+          return;
+        }
+        if (outcome.kind === 'conflict_in_progress') {
+          db.appendAuditLog({
+            event_type: 'session_access_denied',
+            outcome: 'denied',
+            initiator_id: outcome.initiator_id ?? null,
+            probe_id: outcome.probe_id ?? null,
+            session_id: sessionId,
+            source_ip: ctx.sourceIp,
+            user_agent: ctx.userAgent,
+            reason: 'approval_version_conflict',
+          });
+          sendJson(res, 409, {
+            error: 'approval_conflict',
+            action_required: 'refresh_preview',
+            message:
+              '对话内容或核准状态已更新，当前待确认预览版本已过期。请重新预览最新内容后再提交核准。',
+          });
+          return;
+        }
+        if (outcome.kind === 'expired') {
+          sendJson(res, 410, {
+            error: 'session_expired',
+            message: CLOSING_MESSAGES.session_expired,
+          });
+          return;
+        }
+        if (outcome.kind === 'invalid_decision' || outcome.kind === 'consent_required') {
+          sendJson(res, 400, { error: outcome.kind, message: outcome.message });
+          return;
+        }
+        if (outcome.kind === 'workplace_double_confirm_required') {
+          db.appendAuditLog({
+            event_type: 'session_access_denied',
+            outcome: 'denied',
+            initiator_id: outcome.initiator_id,
+            probe_id: outcome.probe_id,
+            session_id: sessionId,
+            source_ip: ctx.sourceIp,
+            user_agent: ctx.userAgent,
+            reason: 'workplace_double_confirm_required',
+          });
+          sendJson(res, 422, {
+            error: 'workplace_double_confirm_required',
+            message: outcome.notice,
+          });
+          return;
+        }
+        if (outcome.kind === 'pii_review_required') {
+          db.appendAuditLog({
+            event_type: 'session_access',
+            outcome: 'denied',
+            initiator_id: outcome.initiator_id,
+            probe_id: outcome.probe_id,
+            session_id: sessionId,
+            source_ip: ctx.sourceIp,
+            user_agent: ctx.userAgent,
+            reason: 'approval_pending_pii_review',
+          });
+          sendJson(res, 422, {
+            error: 'pii_review_required',
+            approval_status: 'pending_pii_review',
+            state_version: outcome.state_version,
+            pii_findings: outcome.pii_findings,
+            preview: outcome.preview,
+            message:
+              '检测到疑似可识别身份信息，已自动脱敏。请检查下方脱敏预览，确认无误后勾选 confirm_pii_redactions=true 重新提交，或手动改写节点。',
+          });
+          return;
+        }
+        if (outcome.kind === 'guardrail_rejected') {
+          db.appendAuditLog({
+            event_type: 'session_access_denied',
+            outcome: 'denied',
+            initiator_id: outcome.initiator_id,
+            probe_id: outcome.probe_id,
+            session_id: sessionId,
+            source_ip: ctx.sourceIp,
+            user_agent: ctx.userAgent,
+            reason: 'approval_guardrail_rejected',
+          });
+          sendJson(res, 422, {
+            error: 'guardrail_rejected',
+            approval_status: 'pending_pii_review',
+            violations: outcome.violations,
+            message: '简报草稿未通过安全/隐私护栏校验，已阻止回传，请改写相关节点后重试。',
+          });
+          return;
+        }
+
+        db.appendAuditLog({
+          event_type: 'session_access',
+          outcome: 'success',
+          initiator_id: outcome.initiator_id,
+          probe_id: outcome.probe_id,
+          session_id: sessionId,
+          source_ip: ctx.sourceIp,
+          user_agent: ctx.userAgent,
+          reason: 'approval_submitted',
+        });
+        sendJson(res, 200, outcome.response);
+        return;
+      }
+
+      // POST /api/sessions/:sessionId/approval/withdraw — Immediate withdrawal of approval
+      const approvalWithdrawMatch = pathname.match(/^\/api\/sessions\/([^/]+)\/approval\/withdraw$/);
+      if (method === 'POST' && approvalWithdrawMatch) {
+        const sessionId = safeDecodeParam(approvalWithdrawMatch[1]!);
+        if (!sessionId) {
+          sendUniformNotFound(res);
+          return;
+        }
+        const body = await readJsonObjectBody(req, { allowEmpty: true });
+        const keyCheck = checkAllowedBodyKeys(body, new Set());
+        if (!keyCheck.ok) {
+          if (keyCheck.hasForbiddenInjection) {
+            db.appendAuditLog({
+              event_type: 'unauthorized_access_attempt',
+              outcome: 'denied',
+              session_id: sessionId,
+              source_ip: ctx.sourceIp,
+              user_agent: ctx.userAgent,
+              reason: 'forbidden_body_field_injection',
+            });
+          }
+          sendJson(res, 400, {
+            error: 'invalid_request',
+            message: 'Request body contains disallowed or unrecognized fields',
+          });
+          return;
+        }
+        const authHeader =
+          typeof req.headers.authorization === 'string' ? req.headers.authorization : undefined;
+        const outcome = approval.withdrawApproval(sessionId, authHeader);
+        if (outcome.kind === 'auth_failed' || outcome.kind === 'not_found') {
+          db.appendAuditLog({
+            event_type: 'session_access_denied',
+            outcome: 'denied',
+            initiator_id: outcome.initiator_id ?? null,
+            probe_id: outcome.probe_id ?? null,
+            session_id: sessionId,
+            source_ip: ctx.sourceIp,
+            user_agent: ctx.userAgent,
+            reason: outcome.reason,
+          });
+          sendUniformNotFound(res);
+          return;
+        }
+        if (outcome.kind === 'crisis_halted') {
+          db.appendAuditLog({
+            event_type: 'session_access_denied',
+            outcome: 'denied',
+            initiator_id: outcome.initiator_id,
+            probe_id: outcome.probe_id,
+            session_id: sessionId,
+            source_ip: ctx.sourceIp,
+            user_agent: ctx.userAgent,
+            reason: 'approval_denied_crisis',
+          });
+          sendJson(res, 409, {
+            error: 'crisis_halted',
+            message: '为了你的安全，本次梳理已暂停，无任何可回传产物。',
+            hotlines: outcome.hotlines,
+            deliverables: null,
+            disclaimer: NON_MEDICAL_DISCLAIMER,
+          });
+          return;
+        }
+        if (outcome.kind === 'expired') {
+          sendJson(res, 410, {
+            error: 'session_expired',
+            message: CLOSING_MESSAGES.session_expired,
+          });
+          return;
+        }
+        if (outcome.kind === 'conflict_in_progress') {
+          sendJson(res, 409, {
+            error: 'approval_conflict',
+            message: '会话正在处理其他请求，请稍后重试撤回。',
+          });
+          return;
+        }
+        db.appendAuditLog({
+          event_type: 'session_access',
+          outcome: 'success',
+          initiator_id: outcome.initiator_id,
+          probe_id: outcome.probe_id,
+          session_id: sessionId,
+          source_ip: ctx.sourceIp,
+          user_agent: ctx.userAgent,
+          reason: 'approval_withdrawn',
+        });
+        sendJson(res, 200, outcome.response);
+        return;
+      }
+
+      // ----------------------------------------------------------------------
+      // Step 3c Initiator Dashboard & Tenant-Isolated Search (Bearer icb_..., R13)
+      // ----------------------------------------------------------------------
+
+      // GET /api/dashboard/probes — Probe progress list (待填写 / 梳理中 / 已回传)
+      if (method === 'GET' && pathname === '/api/dashboard/probes') {
+        const auth = requireInitiatorAuth(req, res, ctx);
+        if (!auth) return;
+        const probes = db.forInitiator(auth.initiator_id).listDashboardProbes();
+        db.appendAuditLog({
+          event_type: 'probe_read',
+          outcome: 'success',
+          initiator_id: auth.initiator_id,
+          source_ip: ctx.sourceIp,
+          user_agent: ctx.userAgent,
+          reason: 'dashboard_list',
+        });
+        sendJson(res, 200, { probes });
+        return;
+      }
+
+      // GET /api/probes/:probeId/brief — Approved brief detail (uniform 404 when unapproved/withdrawn/crisis/foreign)
+      const probeBriefMatch = pathname.match(/^\/api\/probes\/([^/]+)\/brief$/);
+      if (method === 'GET' && probeBriefMatch) {
+        const auth = requireInitiatorAuth(req, res, ctx);
+        if (!auth) return;
+
+        const probeId = safeDecodeParam(probeBriefMatch[1]!);
+        if (!probeId) {
+          sendJson(res, 400, { error: 'invalid_request', message: 'Invalid path parameter' });
+          return;
+        }
+
+        const repo = db.forInitiator(auth.initiator_id);
+        const approved = repo.getApprovedBriefForProbe(probeId);
+        if (!approved) {
+          const isForeign = db.probeExistsUnderAnotherInitiator(probeId, auth.initiator_id);
+          db.appendAuditLog({
+            event_type: isForeign ? 'unauthorized_access_attempt' : 'probe_read',
+            outcome: 'denied',
+            initiator_id: auth.initiator_id,
+            probe_id: probeId,
+            source_ip: ctx.sourceIp,
+            user_agent: ctx.userAgent,
+            reason: isForeign ? 'ownership_mismatch' : 'brief_unavailable',
+          });
+          sendUniformNotFound(res);
+          return;
+        }
+
+        db.appendAuditLog({
+          event_type: 'probe_read',
+          outcome: 'success',
+          initiator_id: auth.initiator_id,
+          probe_id: probeId,
+          source_ip: ctx.sourceIp,
+          user_agent: ctx.userAgent,
+          reason: 'dashboard_brief_read',
+        });
+        sendJson(res, 200, approved);
+        return;
+      }
+
+      // GET /api/dashboard/search — Tenant-isolated, SQL-pushed-down, cursor-paginated search over approved briefs ONLY (§2.7)
+      if (method === 'GET' && pathname === '/api/dashboard/search') {
+        const auth = requireInitiatorAuth(req, res, ctx);
+        if (!auth) return;
+
+        const q = parsedUrl.searchParams.get('q') ?? undefined;
+        const probeIdFilter = parsedUrl.searchParams.get('probe_id') ?? undefined;
+        const from = parsedUrl.searchParams.get('from') ?? undefined;
+        const to = parsedUrl.searchParams.get('to') ?? undefined;
+        const limitRaw = parsedUrl.searchParams.get('limit');
+        const cursorRaw = parsedUrl.searchParams.get('cursor');
+
+        if (q && q.length > 120) {
+          sendJson(res, 400, { error: 'invalid_request', message: 'q must be <= 120 characters' });
+          return;
+        }
+
+        let limit: number | undefined;
+        if (limitRaw !== null && limitRaw.trim().length > 0) {
+          const parsedLimit = Number(limitRaw);
+          if (!Number.isInteger(parsedLimit) || parsedLimit < 1 || parsedLimit > 50) {
+            sendJson(res, 400, {
+              error: 'invalid_request',
+              message: 'limit must be an integer between 1 and 50',
+            });
+            return;
+          }
+          limit = parsedLimit;
+        }
+
+        let decodedCursor: { approved_at: string; session_id: string } | undefined;
+        if (cursorRaw !== null && cursorRaw.trim().length > 0) {
+          try {
+            const parsed = JSON.parse(
+              Buffer.from(cursorRaw.trim(), 'base64url').toString('utf8'),
+            ) as Record<string, unknown>;
+            if (
+              typeof parsed.approved_at !== 'string' ||
+              parsed.approved_at.length === 0 ||
+              typeof parsed.session_id !== 'string' ||
+              parsed.session_id.length === 0
+            ) {
+              throw new Error('invalid cursor shape');
+            }
+            decodedCursor = {
+              approved_at: parsed.approved_at,
+              session_id: parsed.session_id,
+            };
+          } catch {
+            sendJson(res, 400, {
+              error: 'invalid_request',
+              message: 'Invalid pagination cursor',
+            });
+            return;
+          }
+        }
+
+        const page = db.forInitiator(auth.initiator_id).searchApprovedBriefs({
+          q,
+          probe_id: probeIdFilter,
+          from,
+          to,
+          limit,
+          cursor: decodedCursor,
+        });
+
+        db.appendAuditLog({
+          event_type: 'probe_read',
+          outcome: 'success',
+          initiator_id: auth.initiator_id,
+          probe_id: probeIdFilter ?? null,
+          source_ip: ctx.sourceIp,
+          user_agent: ctx.userAgent,
+          reason: 'dashboard_search',
+        });
+        sendJson(res, 200, page);
         return;
       }
 

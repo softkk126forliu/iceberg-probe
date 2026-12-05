@@ -27,9 +27,14 @@ import {
 import {
   NON_MEDICAL_DISCLAIMER,
   WORKPLACE_DELEGATION_NOTICE,
+  type ApprovedBriefPayload,
   type AuditLogInput,
   type AuditLogRecord,
+  type DashboardProbeItem,
+  type DashboardSearchPage,
+  type DashboardSearchResultItem,
   type FlowMode,
+  type InitiatorBriefResponse,
   type InitiatorCredentialRecord,
   type InitiatorRecord,
   type InitiatorRoleContext,
@@ -740,6 +745,63 @@ export const MIGRATIONS: readonly Migration[] = [
       `);
     },
   },
+  {
+    version: 4,
+    name: '004_step3c_approval_and_delivery',
+    up(db: DatabaseSync): void {
+      db.exec(`
+        -- R16: Versioned manual node edit history with ternary composite FK.
+        CREATE TABLE node_edit_revisions (
+          id INTEGER PRIMARY KEY AUTOINCREMENT,
+          session_id TEXT NOT NULL,
+          probe_id TEXT NOT NULL,
+          initiator_id TEXT NOT NULL,
+          node_key TEXT NOT NULL,
+          version INTEGER NOT NULL CHECK (version >= 1),
+          previous_label TEXT NOT NULL,
+          new_label TEXT NOT NULL,
+          source TEXT NOT NULL
+            CHECK (source IN ('auto_inferred', 'history_judgment', 'user_edit')),
+          edited_at TEXT NOT NULL,
+          FOREIGN KEY (session_id, probe_id, initiator_id)
+            REFERENCES sessions(id, probe_id, initiator_id) ON DELETE CASCADE
+        );
+        CREATE INDEX idx_node_edit_revisions_session
+          ON node_edit_revisions(session_id, node_key, version);
+
+        -- Step 3c: Approved brief delivery lifecycle, consent record & retention window.
+        CREATE TABLE approved_brief_deliveries (
+          session_id TEXT PRIMARY KEY,
+          probe_id TEXT NOT NULL,
+          initiator_id TEXT NOT NULL,
+          status TEXT NOT NULL
+            CHECK (status IN ('active', 'withdrawn', 'purged')),
+          consent_version TEXT NOT NULL,
+          workplace_double_confirmed INTEGER NOT NULL DEFAULT 0
+            CHECK (workplace_double_confirmed IN (0, 1)),
+          approved_at TEXT NOT NULL,
+          withdrawn_at TEXT,
+          expires_at TEXT NOT NULL,
+          purge_after TEXT NOT NULL,
+          purged_at TEXT,
+          updated_at TEXT NOT NULL,
+          CHECK (purge_after > expires_at),
+          FOREIGN KEY (session_id, probe_id, initiator_id)
+            REFERENCES sessions(id, probe_id, initiator_id) ON DELETE CASCADE
+        );
+        CREATE INDEX idx_approved_deliveries_tenant
+          ON approved_brief_deliveries(initiator_id, probe_id, status);
+        CREATE INDEX idx_approved_deliveries_purge
+          ON approved_brief_deliveries(purge_after);
+      `);
+    },
+    down(db: DatabaseSync): void {
+      db.exec(`
+        DROP TABLE IF EXISTS approved_brief_deliveries;
+        DROP TABLE IF EXISTS node_edit_revisions;
+      `);
+    },
+  },
 ];
 
 function ensureMigrationsTable(db: DatabaseSync): void {
@@ -1246,6 +1308,281 @@ export class ScopedInitiatorRepo {
       .run(now, credentialId, this.initiatorId);
     return res.changes > 0;
   }
+
+  // --------------------------------------------------------------------------
+  // Step 3c: Tenant-Scoped Initiator Dashboard & Approved-Brief Search (R13)
+  // --------------------------------------------------------------------------
+
+  /**
+   * List initiator's probes with high-level progress (`pending` / `in_progress` / `delivered` / `expired`).
+   *
+   * Security & Retention invariants:
+   *  - Strictly scoped to `WHERE p.initiator_id = ?`.
+   *  - Visibility is governed strictly by `d.expires_at > ?` (NEVER `d.purge_after`, which is
+   *    reserved exclusively for hard-deletion cleanup).
+   *  - Expired deliveries or expired probes without an active delivery show `expired` ("已过期")
+   *    with `has_approved_brief: false` and `approved_at: null` (zero content exposed).
+   *  - NEVER exposes draft content, node counts, hidden-node existence, or crisis status:
+   *    unapproved, withdrawn, pending_pii_review, and withheld_crisis sessions during probe validity
+   *    ALL appear identically as `in_progress` ("梳理中") with `has_approved_brief: false`.
+   */
+  listDashboardProbes(): DashboardProbeItem[] {
+    const now = this.nowIso();
+    const rows = this.db
+      .prepare(
+        `SELECT p.id AS probe_id,
+                p.topic,
+                p.status AS probe_status,
+                p.workplace_delegated,
+                p.created_at,
+                p.expires_at,
+                (SELECT COUNT(*)
+                   FROM sessions s
+                  WHERE s.probe_id = p.id AND s.initiator_id = p.initiator_id) AS session_count,
+                (SELECT MAX(d.approved_at)
+                   FROM sessions s
+                   JOIN approved_brief_deliveries d
+                     ON d.session_id = s.id AND d.probe_id = s.probe_id AND d.initiator_id = s.initiator_id
+                  WHERE s.probe_id = p.id
+                    AND s.initiator_id = p.initiator_id
+                    AND s.crisis_halted = 0
+                    AND s.approval_status = 'approved'
+                    AND s.approved_brief_json IS NOT NULL
+                    AND d.status = 'active'
+                    AND d.expires_at > ?) AS latest_approved_at,
+                (SELECT COUNT(*)
+                   FROM sessions s
+                   JOIN approved_brief_deliveries d
+                     ON d.session_id = s.id AND d.probe_id = s.probe_id AND d.initiator_id = s.initiator_id
+                  WHERE s.probe_id = p.id
+                    AND s.initiator_id = p.initiator_id
+                    AND s.crisis_halted = 0
+                    AND ((d.status = 'active' AND d.expires_at <= ?) OR d.status = 'purged')) AS expired_delivery_count
+           FROM probes p
+          WHERE p.initiator_id = ?
+          ORDER BY p.created_at DESC`,
+      )
+      .all(now, now, this.initiatorId) as Array<Record<string, unknown>>;
+
+    return rows.map((r) => {
+      const approvedAt = r.latest_approved_at === null ? null : String(r.latest_approved_at);
+      const sessionCount = Number(r.session_count ?? 0);
+      const expiredDeliveryCount = Number(r.expired_delivery_count ?? 0);
+      const probeExpiresAt = String(r.expires_at);
+      const isExpired = approvedAt === null && (expiredDeliveryCount > 0 || probeExpiresAt <= now);
+
+      const progressStatus: DashboardProbeItem['progress_status'] = approvedAt
+        ? 'delivered'
+        : isExpired
+          ? 'expired'
+          : sessionCount > 0
+            ? 'in_progress'
+            : 'pending';
+      const progressLabel: DashboardProbeItem['progress_label'] =
+        progressStatus === 'delivered'
+          ? '已回传'
+          : progressStatus === 'expired'
+            ? '已过期'
+            : progressStatus === 'in_progress'
+              ? '梳理中'
+              : '待填写';
+      return {
+        probe_id: String(r.probe_id),
+        topic: String(r.topic),
+        probe_status: r.probe_status as ProbeRecord['status'],
+        workplace_delegated: Number(r.workplace_delegated) === 1,
+        progress_status: progressStatus,
+        progress_label: progressLabel,
+        has_approved_brief: approvedAt !== null,
+        approved_at: approvedAt,
+        created_at: String(r.created_at),
+        expires_at: probeExpiresAt,
+      };
+    });
+  }
+
+  /**
+   * Read the active unexpired approved brief for a single owned probe.
+   * Returns `null` (which routes map to uniform 404) if probe does not exist, belongs to another
+   * initiator, has no approved brief, was withdrawn, expired past `expires_at`, or was crisis-halted!
+   */
+  getApprovedBriefForProbe(probeId: string): InitiatorBriefResponse | null {
+    const now = this.nowIso();
+    const row = this.db
+      .prepare(
+        `SELECT p.id AS probe_id,
+                p.topic,
+                p.workplace_delegated,
+                s.approved_brief_json,
+                d.approved_at
+           FROM probes p
+           JOIN sessions s
+             ON s.probe_id = p.id AND s.initiator_id = p.initiator_id
+           JOIN approved_brief_deliveries d
+             ON d.session_id = s.id AND d.probe_id = s.probe_id AND d.initiator_id = s.initiator_id
+          WHERE p.id = ?
+            AND p.initiator_id = ?
+            AND s.crisis_halted = 0
+            AND s.approval_status = 'approved'
+            AND s.approved_brief_json IS NOT NULL
+            AND d.status = 'active'
+            AND d.expires_at > ?
+          ORDER BY d.approved_at DESC
+          LIMIT 1`,
+      )
+      .get(probeId, this.initiatorId, now) as
+      | {
+          probe_id: string;
+          topic: string;
+          workplace_delegated: number;
+          approved_brief_json: string;
+          approved_at: string;
+        }
+      | undefined;
+
+    if (!row) return null;
+
+    try {
+      const brief = JSON.parse(row.approved_brief_json) as ApprovedBriefPayload;
+      return {
+        probe_id: row.probe_id,
+        topic: brief.topic,
+        workplace_delegated: Number(row.workplace_delegated) === 1,
+        approved_at: row.approved_at,
+        brief,
+      };
+    } catch {
+      return null;
+    }
+  }
+
+  /**
+   * Tenant-isolated, SQL-pushed-down, cursor-paginated search across ONLY the authenticated
+   * initiator's active unexpired approved briefs (§2.7, PR #7 #2/#3).
+   *
+   * All filters (`initiator_id`, `expires_at > now`, `probe_id`, `from`/`to` time bounds,
+   * keyset `cursor`, and keyword matching via SQLite `json_extract` + `instr`) execute in SQLite
+   * with a hard `LIMIT (limit + 1)` cap (default 20, max 50).
+   */
+  searchApprovedBriefs(params: {
+    q?: string;
+    probe_id?: string;
+    from?: string;
+    to?: string;
+    limit?: number;
+    cursor?: { approved_at: string; session_id: string };
+  }): DashboardSearchPage {
+    const now = this.nowIso();
+    const limit = Math.min(50, Math.max(1, Math.floor(params.limit ?? 20)));
+
+    const whereClauses: string[] = [
+      'p.initiator_id = ?',
+      's.crisis_halted = 0',
+      "s.approval_status = 'approved'",
+      's.approved_brief_json IS NOT NULL',
+      "d.status = 'active'",
+      'd.expires_at > ?',
+    ];
+    const sqlParams: Array<string | number> = [this.initiatorId, now];
+
+    const probeFilter = params.probe_id?.trim() ?? '';
+    if (probeFilter.length > 0) {
+      whereClauses.push('p.id = ?');
+      sqlParams.push(probeFilter);
+    }
+
+    const fromIso = params.from?.trim() ?? '';
+    if (fromIso.length > 0) {
+      whereClauses.push('d.approved_at >= ?');
+      sqlParams.push(fromIso);
+    }
+
+    const toIso = params.to?.trim() ?? '';
+    if (toIso.length > 0) {
+      whereClauses.push('d.approved_at <= ?');
+      sqlParams.push(toIso);
+    }
+
+    if (params.cursor) {
+      whereClauses.push('(d.approved_at < ? OR (d.approved_at = ? AND s.id < ?))');
+      sqlParams.push(
+        params.cursor.approved_at,
+        params.cursor.approved_at,
+        params.cursor.session_id,
+      );
+    }
+
+    const queryLower = params.q?.trim().toLowerCase() ?? '';
+    if (queryLower.length > 0) {
+      whereClauses.push(
+        `(instr(lower(COALESCE(json_extract(s.approved_brief_json, '$.topic'), '')), ?) > 0
+          OR instr(lower(COALESCE(json_extract(s.approved_brief_json, '$.markdown'), '')), ?) > 0)`,
+      );
+      sqlParams.push(queryLower, queryLower);
+    }
+
+    sqlParams.push(limit + 1);
+
+    const rows = this.db
+      .prepare(
+        `SELECT s.id AS session_id,
+                p.id AS probe_id,
+                p.workplace_delegated,
+                s.approved_brief_json,
+                d.approved_at
+           FROM probes p
+           JOIN sessions s
+             ON s.probe_id = p.id AND s.initiator_id = p.initiator_id
+           JOIN approved_brief_deliveries d
+             ON d.session_id = s.id AND d.probe_id = s.probe_id AND d.initiator_id = s.initiator_id
+          WHERE ${whereClauses.join('\n            AND ')}
+          ORDER BY d.approved_at DESC, s.id DESC
+          LIMIT ?`,
+      )
+      .all(...sqlParams) as Array<{
+      session_id: string;
+      probe_id: string;
+      workplace_delegated: number;
+      approved_brief_json: string;
+      approved_at: string;
+    }>;
+
+    const hasMore = rows.length > limit;
+    const pageRows = hasMore ? rows.slice(0, limit) : rows;
+
+    const results: DashboardSearchResultItem[] = [];
+    for (const row of pageRows) {
+      let brief: ApprovedBriefPayload;
+      try {
+        brief = JSON.parse(row.approved_brief_json) as ApprovedBriefPayload;
+      } catch {
+        continue;
+      }
+      results.push({
+        probe_id: row.probe_id,
+        topic: brief.topic,
+        workplace_delegated: Number(row.workplace_delegated) === 1,
+        approved_at: row.approved_at,
+        brief,
+      });
+    }
+
+    const lastRow = pageRows[pageRows.length - 1];
+    const nextCursor =
+      hasMore && lastRow
+        ? Buffer.from(
+            JSON.stringify({ approved_at: lastRow.approved_at, session_id: lastRow.session_id }),
+            'utf8',
+          ).toString('base64url')
+        : null;
+
+    return {
+      results,
+      limit,
+      has_more: hasMore,
+      next_cursor: nextCursor,
+    };
+  }
 }
 
 // ============================================================================
@@ -1331,6 +1668,7 @@ export interface LoadedSessionContext {
   turn_count: number;
   tokens_used: number;
   approval_status: 'unapproved' | 'pending_pii_review' | 'approved' | 'withheld_crisis';
+  approved_brief_json: string | null;
   convergence_status: 'converged' | 'escape_requested' | 'unconverged_budget_exhausted' | null;
   session_expires_at: string;
   runtime: {
@@ -2032,7 +2370,7 @@ export class ServerDatabase {
       .prepare(
         `SELECT s.id AS session_id, s.probe_id, s.initiator_id, s.session_token_hash,
                 s.phase, s.crisis_halted, s.turn_count, s.tokens_used,
-                s.approval_status, s.convergence_status, s.expires_at AS session_expires_at,
+                s.approval_status, s.approved_brief_json, s.convergence_status, s.expires_at AS session_expires_at,
                 s.updated_at AS session_updated_at,
                 p.topic, p.opening_prompt, p.flow_mode, p.workplace_delegated,
                 p.status AS probe_status, p.max_turns, p.max_tokens, p.expires_at AS probe_expires_at,
@@ -2094,6 +2432,10 @@ export class ServerDatabase {
         turn_count: Number(row.turn_count),
         tokens_used: Number(row.tokens_used),
         approval_status: row.approval_status as LoadedSessionContext['approval_status'],
+        approved_brief_json:
+          row.approved_brief_json === null || row.approved_brief_json === undefined
+            ? null
+            : String(row.approved_brief_json),
         convergence_status:
           row.convergence_status === null
             ? null
@@ -2528,6 +2870,20 @@ export class ServerDatabase {
         )
         .run(input.session_id, input.probe_id, input.initiator_id);
 
+      // 5. Step 3c tables (schema >= v4): unconditionally wipe manual edit history & delivery rows!
+      if (getSchemaVersion(this.db) >= 4) {
+        this.db
+          .prepare(
+            'DELETE FROM node_edit_revisions WHERE session_id = ? AND probe_id = ? AND initiator_id = ?',
+          )
+          .run(input.session_id, input.probe_id, input.initiator_id);
+        this.db
+          .prepare(
+            'DELETE FROM approved_brief_deliveries WHERE session_id = ? AND probe_id = ? AND initiator_id = ?',
+          )
+          .run(input.session_id, input.probe_id, input.initiator_id);
+      }
+
       const sesRow = this.db
         .prepare('SELECT tokens_used FROM sessions WHERE id = ?')
         .get(input.session_id) as { tokens_used: number } | undefined;
@@ -2833,5 +3189,476 @@ export class ServerDatabase {
       )
       .run(now, now, now);
     return Number(res.changes);
+  }
+
+  // ==========================================================================
+  // Step 3c: Atomic Per-Node Approval, Withdrawal & Delivery Retention Purge
+  // ==========================================================================
+
+  /**
+   * Mark a session as `pending_pii_review` when automated PII detection or guardrails require
+   * explicit respondent inspection/confirmation. Keeps `approved_brief_json = NULL`.
+   */
+  savePendingPiiReview(input: {
+    session_id: string;
+    probe_id: string;
+    initiator_id: string;
+    expected_state_version: number;
+  }): CommitSessionTurnResult {
+    const now = this.nowIso();
+    this.db.exec('BEGIN IMMEDIATE');
+    try {
+      const probeRow = this.db
+        .prepare('SELECT status, expires_at FROM probes WHERE id = ? AND initiator_id = ?')
+        .get(input.probe_id, input.initiator_id) as
+        | { status: string; expires_at: string }
+        | undefined;
+      if (!probeRow || probeRow.status !== 'active') {
+        this.db.exec('ROLLBACK');
+        return { committed: false, reason: 'probe_not_active' };
+      }
+      if (probeRow.expires_at <= now) {
+        this.db.exec('ROLLBACK');
+        return { committed: false, reason: 'probe_expired' };
+      }
+
+      const sesRow = this.db
+        .prepare(
+          'SELECT crisis_halted, approval_status, tokens_used FROM sessions WHERE id = ? AND probe_id = ? AND initiator_id = ?',
+        )
+        .get(input.session_id, input.probe_id, input.initiator_id) as
+        | { crisis_halted: number; approval_status: string; tokens_used: number }
+        | undefined;
+      if (!sesRow) {
+        this.db.exec('ROLLBACK');
+        return { committed: false, reason: 'probe_not_active' };
+      }
+      if (Number(sesRow.crisis_halted) === 1 || sesRow.approval_status === 'withheld_crisis') {
+        this.db.exec('ROLLBACK');
+        return { committed: false, reason: 'crisis_halted' };
+      }
+
+      const updRt = this.db
+        .prepare(
+          `UPDATE session_runtime_states
+              SET state_version = state_version + 1,
+                  last_active_at = ?,
+                  updated_at = ?
+            WHERE session_id = ? AND probe_id = ? AND initiator_id = ? AND state_version = ?`,
+        )
+        .run(now, now, input.session_id, input.probe_id, input.initiator_id, input.expected_state_version);
+      if (Number(updRt.changes) !== 1) {
+        this.db.exec('ROLLBACK');
+        return { committed: false, reason: 'version_conflict' };
+      }
+
+      this.db
+        .prepare(
+          `UPDATE sessions
+              SET approval_status = 'pending_pii_review',
+                  approved_brief_json = NULL,
+                  updated_at = ?
+            WHERE id = ? AND probe_id = ? AND initiator_id = ?`,
+        )
+        .run(now, input.session_id, input.probe_id, input.initiator_id);
+
+      this.db.exec('COMMIT');
+      return { committed: true, new_tokens_used: Number(sesRow.tokens_used) };
+    } catch (err) {
+      try {
+        this.db.exec('ROLLBACK');
+      } catch {
+        // ignore
+      }
+      throw err;
+    }
+  }
+
+  /**
+   * Atomically commit all per-node edit/hide/approve decisions, R16 revision records,
+   * `sessions.approved_brief_json`, and `approved_brief_deliveries` in a single transaction (§3.1).
+   *
+   * Zero partial-visibility window: concurrent readers see either pre-approval or complete approval.
+   * Hard-blocks crisis-halted (`withheld_crisis`) sessions, revoked/expired probes, and stale versions.
+   */
+  commitAtomicApproval(input: {
+    session_id: string;
+    probe_id: string;
+    initiator_id: string;
+    expected_state_version: number;
+    updated_nodes: Array<{
+      node_key: string;
+      label: string;
+      status: 'draft' | 'confirmed' | 'edited' | 'rejected';
+      source: 'auto_inferred' | 'history_judgment' | 'user_edit';
+      version: number;
+      share_approved: boolean;
+      previous_label?: string;
+    }>;
+    approved_brief_json: string;
+    consent_version: string;
+    workplace_double_confirmed: boolean;
+    delivery_retention_days: number;
+  }):
+    | { committed: true; approved_at: string; state_version: number }
+    | {
+        committed: false;
+        reason: 'version_conflict' | 'probe_not_active' | 'probe_expired' | 'crisis_halted';
+      } {
+    const now = this.nowIso();
+    const deliveryExpiresAt = addDaysIso(now, Math.max(1, input.delivery_retention_days));
+    const deliveryPurgeAfter = addHoursIso(deliveryExpiresAt, 24);
+
+    this.db.exec('BEGIN IMMEDIATE');
+    try {
+      const probeRow = this.db
+        .prepare('SELECT status, expires_at FROM probes WHERE id = ? AND initiator_id = ?')
+        .get(input.probe_id, input.initiator_id) as
+        | { status: string; expires_at: string }
+        | undefined;
+      if (!probeRow || probeRow.status !== 'active') {
+        this.db.exec('ROLLBACK');
+        return { committed: false, reason: 'probe_not_active' };
+      }
+      if (probeRow.expires_at <= now) {
+        this.db.exec('ROLLBACK');
+        return { committed: false, reason: 'probe_expired' };
+      }
+
+      const sesRow = this.db
+        .prepare(
+          'SELECT crisis_halted, approval_status, expires_at FROM sessions WHERE id = ? AND probe_id = ? AND initiator_id = ?',
+        )
+        .get(input.session_id, input.probe_id, input.initiator_id) as
+        | { crisis_halted: number; approval_status: string; expires_at: string }
+        | undefined;
+      if (!sesRow) {
+        this.db.exec('ROLLBACK');
+        return { committed: false, reason: 'probe_not_active' };
+      }
+      if (Number(sesRow.crisis_halted) === 1 || sesRow.approval_status === 'withheld_crisis') {
+        this.db.exec('ROLLBACK');
+        return { committed: false, reason: 'crisis_halted' };
+      }
+      if (sesRow.expires_at <= now) {
+        this.db.exec('ROLLBACK');
+        return { committed: false, reason: 'probe_expired' };
+      }
+
+      const updRt = this.db
+        .prepare(
+          `UPDATE session_runtime_states
+              SET state_version = state_version + 1,
+                  last_active_at = ?,
+                  updated_at = ?
+            WHERE session_id = ? AND probe_id = ? AND initiator_id = ? AND state_version = ?`,
+        )
+        .run(
+          now,
+          now,
+          input.session_id,
+          input.probe_id,
+          input.initiator_id,
+          input.expected_state_version,
+        );
+      if (Number(updRt.changes) !== 1) {
+        this.db.exec('ROLLBACK');
+        return { committed: false, reason: 'version_conflict' };
+      }
+
+      // First reset all nodes' share_approved to 0 (strict opt-in; never leave stale approvals).
+      this.db
+        .prepare(
+          `UPDATE iceberg_nodes
+              SET share_approved = 0, updated_at = ?
+            WHERE session_id = ? AND probe_id = ? AND initiator_id = ?`,
+        )
+        .run(now, input.session_id, input.probe_id, input.initiator_id);
+
+      const updNode = this.db.prepare(
+        `UPDATE iceberg_nodes
+            SET label = ?,
+                status = ?,
+                source = ?,
+                version = ?,
+                share_approved = ?,
+                updated_at = ?
+          WHERE session_id = ? AND probe_id = ? AND initiator_id = ? AND node_key = ?`,
+      );
+      const insRev = this.db.prepare(
+        `INSERT INTO node_edit_revisions (
+          session_id, probe_id, initiator_id, node_key, version,
+          previous_label, new_label, source, edited_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      );
+
+      for (const n of input.updated_nodes) {
+        updNode.run(
+          n.label,
+          n.status,
+          n.source,
+          n.version,
+          n.share_approved ? 1 : 0,
+          now,
+          input.session_id,
+          input.probe_id,
+          input.initiator_id,
+          n.node_key,
+        );
+        if (n.previous_label !== undefined) {
+          insRev.run(
+            input.session_id,
+            input.probe_id,
+            input.initiator_id,
+            n.node_key,
+            n.version,
+            n.previous_label,
+            n.label,
+            n.source,
+            now,
+          );
+        }
+      }
+
+      this.db
+        .prepare(
+          `UPDATE sessions
+              SET approval_status = 'approved',
+                  approved_brief_json = ?,
+                  updated_at = ?
+            WHERE id = ? AND probe_id = ? AND initiator_id = ?`,
+        )
+        .run(
+          input.approved_brief_json,
+          now,
+          input.session_id,
+          input.probe_id,
+          input.initiator_id,
+        );
+
+      this.db
+        .prepare(
+          `INSERT INTO approved_brief_deliveries (
+            session_id, probe_id, initiator_id, status, consent_version,
+            workplace_double_confirmed, approved_at, withdrawn_at,
+            expires_at, purge_after, purged_at, updated_at
+          ) VALUES (?, ?, ?, 'active', ?, ?, ?, NULL, ?, ?, NULL, ?)
+          ON CONFLICT(session_id) DO UPDATE SET
+            status = 'active',
+            consent_version = excluded.consent_version,
+            workplace_double_confirmed = excluded.workplace_double_confirmed,
+            approved_at = excluded.approved_at,
+            withdrawn_at = NULL,
+            expires_at = excluded.expires_at,
+            purge_after = excluded.purge_after,
+            purged_at = NULL,
+            updated_at = excluded.updated_at`,
+        )
+        .run(
+          input.session_id,
+          input.probe_id,
+          input.initiator_id,
+          input.consent_version,
+          input.workplace_double_confirmed ? 1 : 0,
+          now,
+          deliveryExpiresAt,
+          deliveryPurgeAfter,
+          now,
+        );
+
+      const rtRow = this.db
+        .prepare('SELECT state_version FROM session_runtime_states WHERE session_id = ?')
+        .get(input.session_id) as { state_version: number };
+
+      this.db.exec('COMMIT');
+      return {
+        committed: true,
+        approved_at: now,
+        state_version: Number(rtRow.state_version),
+      };
+    } catch (err) {
+      try {
+        this.db.exec('ROLLBACK');
+      } catch {
+        // ignore
+      }
+      throw err;
+    }
+  }
+
+  /**
+   * Immediately withdraw respondent approval (§2.1 #3, §3.4, §5 #9).
+   * Atomically clears `approved_brief_json`, resets `share_approved = 0`, and marks delivery withdrawn.
+   */
+  withdrawSessionApproval(input: {
+    session_id: string;
+    probe_id: string;
+    initiator_id: string;
+    expected_state_version: number;
+  }):
+    | { committed: true; withdrawn_at: string; state_version: number }
+    | {
+        committed: false;
+        reason: 'version_conflict' | 'probe_not_active' | 'probe_expired' | 'crisis_halted';
+      } {
+    const now = this.nowIso();
+    this.db.exec('BEGIN IMMEDIATE');
+    try {
+      const probeRow = this.db
+        .prepare('SELECT status, expires_at FROM probes WHERE id = ? AND initiator_id = ?')
+        .get(input.probe_id, input.initiator_id) as
+        | { status: string; expires_at: string }
+        | undefined;
+      if (!probeRow) {
+        this.db.exec('ROLLBACK');
+        return { committed: false, reason: 'probe_not_active' };
+      }
+
+      const sesRow = this.db
+        .prepare(
+          'SELECT crisis_halted, approval_status, expires_at FROM sessions WHERE id = ? AND probe_id = ? AND initiator_id = ?',
+        )
+        .get(input.session_id, input.probe_id, input.initiator_id) as
+        | { crisis_halted: number; approval_status: string; expires_at: string }
+        | undefined;
+      if (!sesRow) {
+        this.db.exec('ROLLBACK');
+        return { committed: false, reason: 'probe_not_active' };
+      }
+      if (Number(sesRow.crisis_halted) === 1 || sesRow.approval_status === 'withheld_crisis') {
+        this.db.exec('ROLLBACK');
+        return { committed: false, reason: 'crisis_halted' };
+      }
+      // Note: Intentionally allow respondent withdrawal even if initiator revoked the probe
+      // so probe revocation can NEVER trap an already-approved brief against respondent withdrawal.
+      if (sesRow.expires_at <= now || probeRow.expires_at <= now) {
+        this.db.exec('ROLLBACK');
+        return { committed: false, reason: 'probe_expired' };
+      }
+
+      const updRt = this.db
+        .prepare(
+          `UPDATE session_runtime_states
+              SET state_version = state_version + 1,
+                  last_active_at = ?,
+                  updated_at = ?
+            WHERE session_id = ? AND probe_id = ? AND initiator_id = ? AND state_version = ?`,
+        )
+        .run(
+          now,
+          now,
+          input.session_id,
+          input.probe_id,
+          input.initiator_id,
+          input.expected_state_version,
+        );
+      if (Number(updRt.changes) !== 1) {
+        this.db.exec('ROLLBACK');
+        return { committed: false, reason: 'version_conflict' };
+      }
+
+      this.db
+        .prepare(
+          `UPDATE sessions
+              SET approval_status = 'unapproved',
+                  approved_brief_json = NULL,
+                  updated_at = ?
+            WHERE id = ? AND probe_id = ? AND initiator_id = ?`,
+        )
+        .run(now, input.session_id, input.probe_id, input.initiator_id);
+
+      this.db
+        .prepare(
+          `UPDATE iceberg_nodes
+              SET share_approved = 0, updated_at = ?
+            WHERE session_id = ? AND probe_id = ? AND initiator_id = ?`,
+        )
+        .run(now, input.session_id, input.probe_id, input.initiator_id);
+
+      this.db
+        .prepare(
+          `UPDATE approved_brief_deliveries
+              SET status = 'withdrawn',
+                  withdrawn_at = ?,
+                  updated_at = ?
+            WHERE session_id = ? AND probe_id = ? AND initiator_id = ?`,
+        )
+        .run(now, now, input.session_id, input.probe_id, input.initiator_id);
+
+      const rtRow = this.db
+        .prepare('SELECT state_version FROM session_runtime_states WHERE session_id = ?')
+        .get(input.session_id) as { state_version: number };
+
+      this.db.exec('COMMIT');
+      return {
+        committed: true,
+        withdrawn_at: now,
+        state_version: Number(rtRow.state_version),
+      };
+    } catch (err) {
+      try {
+        this.db.exec('ROLLBACK');
+      } catch {
+        // ignore
+      }
+      throw err;
+    }
+  }
+
+  /**
+   * Purge expired approved brief deliveries past `purge_after` (§2.8).
+   * Wipes `sessions.approved_brief_json = NULL`, resets non-crisis `approval_status`,
+   * marks deliveries as `purged`, and NEVER touches append-only `audit_logs`.
+   */
+  purgeExpiredApprovedDeliveries(nowOverride?: string): number {
+    const now = nowOverride ?? this.nowIso();
+    this.db.exec('BEGIN IMMEDIATE');
+    try {
+      const expiredRows = this.db
+        .prepare(
+          `SELECT session_id, probe_id, initiator_id
+             FROM approved_brief_deliveries
+            WHERE purge_after <= ? AND status != 'purged'`,
+        )
+        .all(now) as Array<{ session_id: string; probe_id: string; initiator_id: string }>;
+
+      for (const row of expiredRows) {
+        this.db
+          .prepare(
+            `UPDATE sessions
+                SET approved_brief_json = NULL,
+                    approval_status = CASE WHEN approval_status = 'withheld_crisis' THEN 'withheld_crisis' ELSE 'unapproved' END,
+                    updated_at = ?
+              WHERE id = ? AND probe_id = ? AND initiator_id = ?`,
+          )
+          .run(now, row.session_id, row.probe_id, row.initiator_id);
+
+        this.db
+          .prepare(
+            `UPDATE iceberg_nodes
+                SET share_approved = 0, updated_at = ?
+              WHERE session_id = ? AND probe_id = ? AND initiator_id = ?`,
+          )
+          .run(now, row.session_id, row.probe_id, row.initiator_id);
+
+        this.db
+          .prepare(
+            `UPDATE approved_brief_deliveries
+                SET status = 'purged', purged_at = ?, updated_at = ?
+              WHERE session_id = ? AND probe_id = ? AND initiator_id = ?`,
+          )
+          .run(now, now, row.session_id, row.probe_id, row.initiator_id);
+      }
+
+      this.db.exec('COMMIT');
+      return expiredRows.length;
+    } catch (err) {
+      try {
+        this.db.exec('ROLLBACK');
+      } catch {
+        // ignore
+      }
+      throw err;
+    }
   }
 }

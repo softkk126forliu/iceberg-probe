@@ -78,8 +78,11 @@ export interface SessionDialogueOptions {
   provider?: LLMProvider;
   quotaConfig?: Partial<QuotaConfig>;
   historyEncryptionSecret?: string;
+  /** Optional pre-resolved 32-byte AES-256 key (shared across services in :memory: mode). */
+  historyEncryptionKey?: Buffer;
   /** Optional override primarily for unit tests; defaults to kernel default ('always'). */
   crisisClassifierMode?: CrisisClassifierMode;
+  sharedTurnLock?: SessionTurnLock;
   nowIso?: () => string;
 }
 
@@ -277,7 +280,7 @@ function extractStoredNodes(state: SessionState): {
 export class SessionDialogueService {
   private readonly quotaConfig: QuotaConfig;
   private readonly encryptionKey: Buffer;
-  private readonly turnLock = new SessionTurnLock();
+  private readonly turnLock: SessionTurnLock;
   private readonly instanceId = generateResourceId('srv');
   private readonly nowIso: () => string;
 
@@ -289,10 +292,13 @@ export class SessionDialogueService {
       ...DEFAULT_QUOTA_CONFIG,
       ...options.quotaConfig,
     };
-    this.encryptionKey = resolveHistoryEncryptionKey({
-      dbPath: db.dbPath,
-      secret: options.historyEncryptionSecret,
-    });
+    this.encryptionKey =
+      options.historyEncryptionKey ??
+      resolveHistoryEncryptionKey({
+        dbPath: db.dbPath,
+        secret: options.historyEncryptionSecret,
+      });
+    this.turnLock = options.sharedTurnLock ?? new SessionTurnLock();
     this.nowIso = options.nowIso ?? (() => new Date().toISOString());
   }
 
