@@ -29,11 +29,23 @@ export interface OpenRouterConfig {
 }
 
 const DEFAULT_BASE_URL = 'https://openrouter.ai/api/v1';
-const DEFAULT_FAST_MODEL = 'google/gemini-2.5-flash';
-const DEFAULT_DEEP_MODEL = 'anthropic/claude-sonnet-4';
+export const DEFAULT_FAST_MODEL = 'deepseek/deepseek-v3.2';
+export const DEFAULT_DEEP_MODEL = 'anthropic/claude-sonnet-4';
 
-/** Approximate blended USD cost per 1M tokens for budgeting visibility (R9). */
-const MODEL_COST_PER_1M: Record<string, { input: number; output: number }> = {
+/**
+ * Published OpenRouter USD cost per 1M tokens for budgeting visibility (R9, K-4, K-6).
+ * Verified against https://openrouter.ai/api/v1/models (2026-12-05).
+ */
+export const MODEL_COST_PER_1M: Record<string, { input: number; output: number }> = {
+  'deepseek/deepseek-v3.2': { input: 0.259, output: 0.8 },
+  'deepseek/deepseek-v4-flash': { input: 0.09, output: 0.18 },
+  'google/gemini-3.5-flash-lite': { input: 0.3, output: 2.5 },
+  'google/gemini-2.5-flash-lite': { input: 0.1, output: 0.4 },
+  'google/gemini-3-flash-preview': { input: 0.5, output: 3.0 },
+  'qwen/qwen3-next-80b-a3b-instruct': { input: 0.1, output: 1.1 },
+  'anthropic/claude-haiku-4.5': { input: 1.0, output: 5.0 },
+  'openai/gpt-4.1-mini': { input: 0.4, output: 1.6 },
+  // Legacy entries kept for historical tape replay compatibility
   'google/gemini-2.5-flash': { input: 0.15, output: 0.6 },
   'anthropic/claude-sonnet-4': { input: 3.0, output: 15.0 },
   'mock/fast-judge': { input: 0, output: 0 },
