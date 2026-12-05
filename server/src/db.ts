@@ -674,10 +674,67 @@ export const MIGRATIONS: readonly Migration[] = [
         );
         CREATE INDEX idx_llm_usage_day ON llm_usage_logs(usage_day);
         CREATE INDEX idx_llm_usage_tenant ON llm_usage_logs(initiator_id, probe_id);
+
+        -- Backfill runtime state rows for all pre-existing Step 3a (v1/v2) sessions (#1).
+        -- Timestamps strictly satisfy CHECK (history_purge_after > history_expires_at).
+        INSERT INTO session_runtime_states (
+          session_id, probe_id, initiator_id,
+          history_expires_at, history_purge_after, history_purged_at,
+          state_version, last_active_at, updated_at
+        )
+        SELECT s.id,
+               s.probe_id,
+               s.initiator_id,
+               strftime('%Y-%m-%dT%H:%M:%fZ', s.updated_at, '+24 hours'),
+               strftime('%Y-%m-%dT%H:%M:%fZ', s.updated_at, '+25 hours'),
+               CASE WHEN s.crisis_halted = 1 THEN s.updated_at ELSE NULL END,
+               1,
+               s.updated_at,
+               s.updated_at
+          FROM sessions s
+         WHERE NOT EXISTS (
+           SELECT 1 FROM session_runtime_states r WHERE r.session_id = s.id
+         );
+
+        -- Atomic cross-session / cross-instance global daily budget reservations (#3).
+        CREATE TABLE global_budget_reservations (
+          id TEXT PRIMARY KEY,
+          usage_day TEXT NOT NULL,
+          session_id TEXT NOT NULL,
+          probe_id TEXT NOT NULL,
+          initiator_id TEXT NOT NULL,
+          reserved_tokens INTEGER NOT NULL CHECK (reserved_tokens >= 0),
+          reserved_cost_usd REAL NOT NULL CHECK (reserved_cost_usd >= 0),
+          status TEXT NOT NULL DEFAULT 'active'
+            CHECK (status IN ('active', 'settled', 'released')),
+          expires_at TEXT NOT NULL,
+          created_at TEXT NOT NULL,
+          updated_at TEXT NOT NULL,
+          CHECK (expires_at > created_at),
+          FOREIGN KEY (session_id, probe_id, initiator_id)
+            REFERENCES sessions(id, probe_id, initiator_id) ON DELETE CASCADE
+        );
+        CREATE INDEX idx_global_budget_res_day_status
+          ON global_budget_reservations(usage_day, status, expires_at);
+
+        -- Shared multi-instance per-session turn lease (#4).
+        CREATE TABLE session_turn_leases (
+          session_id TEXT PRIMARY KEY,
+          probe_id TEXT NOT NULL,
+          initiator_id TEXT NOT NULL,
+          lease_owner TEXT NOT NULL,
+          acquired_at TEXT NOT NULL,
+          expires_at TEXT NOT NULL,
+          CHECK (expires_at > acquired_at),
+          FOREIGN KEY (session_id, probe_id, initiator_id)
+            REFERENCES sessions(id, probe_id, initiator_id) ON DELETE CASCADE
+        );
       `);
     },
     down(db: DatabaseSync): void {
       db.exec(`
+        DROP TABLE IF EXISTS session_turn_leases;
+        DROP TABLE IF EXISTS global_budget_reservations;
         DROP TABLE IF EXISTS llm_usage_logs;
         DROP TABLE IF EXISTS session_runtime_states;
       `);
@@ -806,6 +863,11 @@ export function rollbackMigrations(
 // ============================================================================
 // Helpers
 // ============================================================================
+
+function addSecondsIso(baseIso: string, seconds: number): string {
+  const ms = Date.parse(baseIso);
+  return new Date(ms + seconds * 1_000).toISOString();
+}
 
 function addHoursIso(baseIso: string, hours: number): string {
   const ms = Date.parse(baseIso);
@@ -1300,6 +1362,68 @@ export type LoadSessionContextResult =
       initiator_id?: string;
     };
 
+export interface UsagePayload {
+  model_fast?: string;
+  model_deep?: string;
+  llm_call_count: number;
+  prompt_tokens: number;
+  completion_tokens: number;
+  total_tokens: number;
+  latency_ms: number;
+  estimated_cost_usd: number;
+  degraded_to_template: boolean;
+}
+
+export interface RecordLlmUsageInput {
+  session_id: string;
+  probe_id: string;
+  initiator_id: string;
+  turn_number: number;
+  usage: UsagePayload;
+  is_crisis_session?: boolean;
+  reservation_id?: string;
+}
+
+export interface CrisisScrubInput {
+  session_id: string;
+  probe_id: string;
+  initiator_id: string;
+  turn_count: number;
+  history_retention_hours?: number;
+}
+
+export interface ReserveGlobalBudgetInput {
+  session_id: string;
+  probe_id: string;
+  initiator_id: string;
+  cost_cap_usd: number;
+  token_cap: number;
+  estimated_turn_cost_usd?: number;
+  estimated_turn_tokens?: number;
+  default_turn_cost_usd: number;
+  default_turn_tokens: number;
+  ttl_seconds?: number;
+}
+
+export type ReserveGlobalBudgetResult =
+  | {
+      reserved: true;
+      reservation_id: string;
+      reserved_cost_usd: number;
+      reserved_tokens: number;
+    }
+  | {
+      reserved: false;
+      reason: 'global_daily_cost_cap' | 'global_daily_token_cap';
+    };
+
+export type CommitSessionTurnResult =
+  | { committed: true; new_tokens_used: number }
+  | {
+      committed: false;
+      reason: 'version_conflict' | 'probe_not_active' | 'probe_expired' | 'crisis_halted';
+    };
+
 export interface CommitTurnStateInput {
   session_id: string;
   probe_id: string;
@@ -1326,25 +1450,21 @@ export interface CommitTurnStateInput {
   history_retention_hours: number;
   respondent_deliverables_json: string | null;
   nodes: StoredIcebergNodeRow[];
-  usage?: {
-    model_fast?: string;
-    model_deep?: string;
-    llm_call_count: number;
-    prompt_tokens: number;
-    completion_tokens: number;
-    total_tokens: number;
-    latency_ms: number;
-    estimated_cost_usd: number;
-    degraded_to_template: boolean;
-  };
+  /** Set true ONLY for graceful expired-session compilation (probe_status must still be active). */
+  allow_expired_closure?: boolean;
+  /** Optional usage payload for direct callers; booked independently BEFORE guarded state commit. */
+  usage?: UsagePayload;
+  reservation_id?: string;
 }
 
 export class ServerDatabase {
+  readonly dbPath: string;
   private readonly db: DatabaseSync;
   private readonly nowIso: () => string;
 
   constructor(dbPath: string = ':memory:', options: { nowIso?: () => string; autoMigrate?: boolean } = {}) {
     assertSupportedNodeVersion();
+    this.dbPath = dbPath;
     this.nowIso = options.nowIso ?? (() => new Date().toISOString());
     this.db = openSqliteDatabase(dbPath);
     this.db.exec('PRAGMA foreign_keys = ON;');
@@ -2024,18 +2144,487 @@ export class ServerDatabase {
   }
 
   /**
-   * Atomically persist turn state, structural iceberg nodes, usage logs, and — if crisis-halted —
-   * scrub all dialogue/node/deliverable artifacts at the data source (R8).
-   * Enforces optimistic locking via `state_version` inside `BEGIN IMMEDIATE`.
+   * Acquire a shared multi-instance DB lease for a single session turn (#4).
+   * Evicts any expired lease atomically inside BEGIN IMMEDIATE before inserting.
    */
-  commitSessionTurn(input: CommitTurnStateInput): { committed: boolean; new_tokens_used: number } {
+  acquireSessionLease(input: {
+    session_id: string;
+    probe_id: string;
+    initiator_id: string;
+    lease_owner: string;
+    ttl_seconds: number;
+  }): boolean {
     const now = this.nowIso();
-    const usageDay = now.slice(0, 10);
-    const historyExpiresAt = addHoursIso(now, input.history_retention_hours);
-    const historyPurgeAfter = addHoursIso(now, input.history_retention_hours + 1);
+    const expiresAt = addSecondsIso(now, Math.max(5, input.ttl_seconds));
 
     this.db.exec('BEGIN IMMEDIATE');
     try {
+      this.db
+        .prepare('DELETE FROM session_turn_leases WHERE session_id = ? AND expires_at <= ?')
+        .run(input.session_id, now);
+
+      const res = this.db
+        .prepare(
+          `INSERT OR IGNORE INTO session_turn_leases (
+            session_id, probe_id, initiator_id, lease_owner, acquired_at, expires_at
+          ) VALUES (?, ?, ?, ?, ?, ?)`,
+        )
+        .run(
+          input.session_id,
+          input.probe_id,
+          input.initiator_id,
+          input.lease_owner,
+          now,
+          expiresAt,
+        );
+
+      this.db.exec('COMMIT');
+      return Number(res.changes) === 1;
+    } catch (err) {
+      try {
+        this.db.exec('ROLLBACK');
+      } catch {
+        // ignore
+      }
+      throw err;
+    }
+  }
+
+  /** Release a previously acquired multi-instance session turn lease. */
+  releaseSessionLease(sessionId: string, leaseOwner: string): void {
+    this.db
+      .prepare('DELETE FROM session_turn_leases WHERE session_id = ? AND lease_owner = ?')
+      .run(sessionId, leaseOwner);
+  }
+
+  /**
+   * Atomically reserve global daily cost & token budget BEFORE calling the LLM provider (#3).
+   * Prevents cross-session & cross-instance concurrent bursts from exceeding the daily cap.
+   */
+  reserveGlobalBudget(input: ReserveGlobalBudgetInput): ReserveGlobalBudgetResult {
+    const now = this.nowIso();
+    const usageDay = now.slice(0, 10);
+    const expiresAt = addSecondsIso(now, Math.max(5, input.ttl_seconds ?? 120));
+    const reservationId = generateResourceId('res');
+
+    this.db.exec('BEGIN IMMEDIATE');
+    try {
+      // Release stale expired reservations first so crashed turns never starve budget.
+      this.db
+        .prepare(
+          `UPDATE global_budget_reservations
+              SET status = 'released', updated_at = ?
+            WHERE status = 'active' AND expires_at <= ?`,
+        )
+        .run(now, now);
+
+      const actualRow = this.db
+        .prepare(
+          `SELECT COUNT(*) AS turn_count,
+                  COALESCE(SUM(total_tokens), 0) AS total_tokens,
+                  COALESCE(SUM(estimated_cost_usd), 0) AS estimated_cost_usd,
+                  COALESCE(MAX(total_tokens), 0) AS max_tokens,
+                  COALESCE(MAX(estimated_cost_usd), 0) AS max_cost_usd
+             FROM llm_usage_logs
+            WHERE usage_day = ?`,
+        )
+        .get(usageDay) as {
+        turn_count: number;
+        total_tokens: number;
+        estimated_cost_usd: number;
+        max_tokens: number;
+        max_cost_usd: number;
+      };
+
+      const reservedRow = this.db
+        .prepare(
+          `SELECT COALESCE(SUM(reserved_tokens), 0) AS reserved_tokens,
+                  COALESCE(SUM(reserved_cost_usd), 0) AS reserved_cost_usd
+             FROM global_budget_reservations
+            WHERE usage_day = ? AND status = 'active' AND expires_at > ?`,
+        )
+        .get(usageDay, now) as {
+        reserved_tokens: number;
+        reserved_cost_usd: number;
+      };
+
+      const actualTurns = Number(actualRow.turn_count);
+      const actualCost = Number(actualRow.estimated_cost_usd);
+      const actualTokens = Number(actualRow.total_tokens);
+      const activeReservedCost = Number(reservedRow.reserved_cost_usd);
+      const activeReservedTokens = Number(reservedRow.reserved_tokens);
+
+      // Compute conservative reservation amount:
+      // - If explicitly configured, use exact configured estimate.
+      // - Otherwise, on cold start reserve min(cap, default) so concurrent bursts cannot double-spend;
+      //   once real turns exist today, reserve max observed turn cost/tokens for accurate pacing.
+      const reserveCost =
+        input.estimated_turn_cost_usd !== undefined
+          ? Math.max(0, input.estimated_turn_cost_usd)
+          : actualTurns > 0
+            ? Number(actualRow.max_cost_usd)
+            : Math.min(input.cost_cap_usd, input.default_turn_cost_usd);
+
+      const reserveTokens =
+        input.estimated_turn_tokens !== undefined
+          ? Math.max(0, Math.ceil(input.estimated_turn_tokens))
+          : actualTurns > 0
+            ? Number(actualRow.max_tokens)
+            : Math.min(input.token_cap, input.default_turn_tokens);
+
+      const EPS = 1e-12;
+      if (
+        actualCost >= input.cost_cap_usd - EPS ||
+        actualCost + activeReservedCost + reserveCost > input.cost_cap_usd + EPS
+      ) {
+        this.db.exec('ROLLBACK');
+        return { reserved: false, reason: 'global_daily_cost_cap' };
+      }
+
+      if (
+        actualTokens >= input.token_cap ||
+        actualTokens + activeReservedTokens + reserveTokens > input.token_cap
+      ) {
+        this.db.exec('ROLLBACK');
+        return { reserved: false, reason: 'global_daily_token_cap' };
+      }
+
+      this.db
+        .prepare(
+          `INSERT INTO global_budget_reservations (
+            id, usage_day, session_id, probe_id, initiator_id,
+            reserved_tokens, reserved_cost_usd, status, expires_at, created_at, updated_at
+          ) VALUES (?, ?, ?, ?, ?, ?, ?, 'active', ?, ?, ?)`,
+        )
+        .run(
+          reservationId,
+          usageDay,
+          input.session_id,
+          input.probe_id,
+          input.initiator_id,
+          reserveTokens,
+          reserveCost,
+          expiresAt,
+          now,
+          now,
+        );
+
+      this.db.exec('COMMIT');
+      return {
+        reserved: true,
+        reservation_id: reservationId,
+        reserved_cost_usd: reserveCost,
+        reserved_tokens: reserveTokens,
+      };
+    } catch (err) {
+      try {
+        this.db.exec('ROLLBACK');
+      } catch {
+        // ignore
+      }
+      throw err;
+    }
+  }
+
+  /** Release an active global budget reservation if an LLM call fails before usage recording. */
+  releaseGlobalBudgetReservation(reservationId: string): void {
+    const now = this.nowIso();
+    this.db
+      .prepare(
+        `UPDATE global_budget_reservations
+            SET status = 'released', updated_at = ?
+          WHERE id = ? AND status = 'active'`,
+      )
+      .run(now, reservationId);
+  }
+
+  /**
+   * Unconditionally persist real LLM usage in its OWN independent transaction (#4).
+   *
+   * NEVER gated by `state_version` or `probe.status`: once tokens have been spent at the LLM
+   * provider, they MUST be recorded in `llm_usage_logs` and settled against any active global
+   * reservation even if the subsequent state commit hits a version conflict or concurrent revocation.
+   */
+  recordLlmUsage(input: RecordLlmUsageInput): { usage_log_id: number; new_tokens_used: number } {
+    const now = this.nowIso();
+    const usageDay = now.slice(0, 10);
+
+    this.db.exec('BEGIN IMMEDIATE');
+    try {
+      const ins = this.db
+        .prepare(
+          `INSERT INTO llm_usage_logs (
+            recorded_at, usage_day, session_id, probe_id, initiator_id, turn_number,
+            model_fast, model_deep, llm_call_count, prompt_tokens, completion_tokens,
+            total_tokens, latency_ms, estimated_cost_usd, degraded_to_template, is_crisis_session
+          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        )
+        .run(
+          now,
+          usageDay,
+          input.session_id,
+          input.probe_id,
+          input.initiator_id,
+          Math.max(0, input.turn_number),
+          input.usage.model_fast ?? null,
+          input.usage.model_deep ?? null,
+          Math.max(0, input.usage.llm_call_count),
+          Math.max(0, input.usage.prompt_tokens),
+          Math.max(0, input.usage.completion_tokens),
+          Math.max(0, input.usage.total_tokens),
+          Math.max(0, input.usage.latency_ms),
+          Math.max(0, input.usage.estimated_cost_usd),
+          input.usage.degraded_to_template ? 1 : 0,
+          input.is_crisis_session ? 1 : 0,
+        );
+
+      this.db
+        .prepare(
+          `UPDATE sessions
+              SET tokens_used = tokens_used + ?, updated_at = ?
+            WHERE id = ? AND probe_id = ? AND initiator_id = ?`,
+        )
+        .run(
+          Math.max(0, input.usage.total_tokens),
+          now,
+          input.session_id,
+          input.probe_id,
+          input.initiator_id,
+        );
+
+      if (input.reservation_id) {
+        this.db
+          .prepare(
+            `UPDATE global_budget_reservations
+                SET status = 'settled', updated_at = ?
+              WHERE id = ? AND status = 'active'`,
+          )
+          .run(now, input.reservation_id);
+      }
+
+      const sesRow = this.db
+        .prepare('SELECT tokens_used FROM sessions WHERE id = ?')
+        .get(input.session_id) as { tokens_used: number } | undefined;
+
+      this.db.exec('COMMIT');
+      return {
+        usage_log_id: Number(ins.lastInsertRowid),
+        new_tokens_used: Number(sesRow?.tokens_used ?? 0),
+      };
+    } catch (err) {
+      try {
+        this.db.exec('ROLLBACK');
+      } catch {
+        // ignore
+      }
+      throw err;
+    }
+  }
+
+  /**
+   * Unconditional R8 Crisis Non-Disclosure scrub (#5, #2).
+   *
+   * Intentionally does NOT guard on `state_version` or `probe.status === 'active'`:
+   * R8 deletion follows "better to over-delete than ever under-delete" — once crisis triggers,
+   * all nodes, encrypted dialogue history, diagnosis, deliverables, approved brief, and initiator
+   * usage statistics for this session MUST be scrubbed unconditionally regardless of concurrent
+   * version races or probe revocation.
+   */
+  scrubSessionForCrisis(input: CrisisScrubInput): { scrubbed: true; new_tokens_used: number } {
+    const now = this.nowIso();
+    const retentionHours = input.history_retention_hours ?? 24;
+    const historyExpiresAt = addHoursIso(now, retentionHours);
+    const historyPurgeAfter = addHoursIso(now, retentionHours + 1);
+
+    this.db.exec('BEGIN IMMEDIATE');
+    try {
+      // 1. Delete all structural iceberg nodes at the source.
+      this.db
+        .prepare(
+          'DELETE FROM iceberg_nodes WHERE session_id = ? AND probe_id = ? AND initiator_id = ?',
+        )
+        .run(input.session_id, input.probe_id, input.initiator_id);
+
+      // 2. Unconditionally wipe runtime secrets/deliverables (NO state_version filter!).
+      const updRuntime = this.db
+        .prepare(
+          `UPDATE session_runtime_states
+              SET last_diagnosis_json = NULL,
+                  encrypted_history_ciphertext = NULL,
+                  history_expires_at = ?,
+                  history_purge_after = ?,
+                  history_purged_at = COALESCE(history_purged_at, ?),
+                  respondent_deliverables_json = NULL,
+                  escape_requested = 0,
+                  derived_depth = 1,
+                  core_b_stable_turns = 0,
+                  graph_version = 0,
+                  state_version = state_version + 1,
+                  last_active_at = ?,
+                  updated_at = ?
+            WHERE session_id = ? AND probe_id = ? AND initiator_id = ?`,
+        )
+        .run(
+          historyExpiresAt,
+          historyPurgeAfter,
+          now,
+          now,
+          now,
+          input.session_id,
+          input.probe_id,
+          input.initiator_id,
+        );
+
+      // Defensive: if a legacy row somehow lacked runtime state, insert a clean scrubbed row.
+      if (Number(updRuntime.changes) === 0) {
+        this.db
+          .prepare(
+            `INSERT OR IGNORE INTO session_runtime_states (
+              session_id, probe_id, initiator_id,
+              history_expires_at, history_purge_after, history_purged_at,
+              state_version, last_active_at, updated_at
+            ) VALUES (?, ?, ?, ?, ?, ?, 1, ?, ?)`,
+          )
+          .run(
+            input.session_id,
+            input.probe_id,
+            input.initiator_id,
+            historyExpiresAt,
+            historyPurgeAfter,
+            now,
+            now,
+            now,
+          );
+      }
+
+      // 3. Unconditionally mark session crisis_halted + withheld_crisis + wipe approved brief.
+      this.db
+        .prepare(
+          `UPDATE sessions
+              SET phase = 'crisis_halted',
+                  crisis_halted = 1,
+                  turn_count = MAX(turn_count, ?),
+                  approval_status = 'withheld_crisis',
+                  convergence_status = NULL,
+                  approved_brief_json = NULL,
+                  updated_at = ?
+            WHERE id = ? AND probe_id = ? AND initiator_id = ?`,
+        )
+        .run(
+          Math.max(0, input.turn_count),
+          now,
+          input.session_id,
+          input.probe_id,
+          input.initiator_id,
+        );
+
+      // 4. Retroactively mark ALL usage logs for this session as crisis so initiator GET /api/usage
+      // has zero side-channel visibility while operator getGlobalDailyUsage() still counts real spend.
+      this.db
+        .prepare(
+          `UPDATE llm_usage_logs
+              SET is_crisis_session = 1
+            WHERE session_id = ? AND probe_id = ? AND initiator_id = ?`,
+        )
+        .run(input.session_id, input.probe_id, input.initiator_id);
+
+      const sesRow = this.db
+        .prepare('SELECT tokens_used FROM sessions WHERE id = ?')
+        .get(input.session_id) as { tokens_used: number } | undefined;
+
+      this.db.exec('COMMIT');
+      return { scrubbed: true, new_tokens_used: Number(sesRow?.tokens_used ?? 0) };
+    } catch (err) {
+      try {
+        this.db.exec('ROLLBACK');
+      } catch {
+        // ignore
+      }
+      throw err;
+    }
+  }
+
+  /**
+   * Atomically persist normal/closure turn state and structural iceberg nodes.
+   *
+   * Security & consistency invariants:
+   *  - If `input.usage` is provided directly, books it FIRST in an independent transaction (#4)
+   *    so real spend is NEVER lost if state commit subsequently rolls back.
+   *  - If `input.crisis_halted` is true, delegates immediately to unconditional `scrubSessionForCrisis`
+   *    (#5) so R8 deletion can NEVER be bypassed by a `state_version` mismatch or probe revocation.
+   *  - For normal/closure commits, inside `BEGIN IMMEDIATE` re-verifies:
+   *      1) `probes.status === 'active'` (and `expires_at > now` unless `allow_expired_closure`) (#2),
+   *      2) `sessions.crisis_halted === 0` (never overwrite a crisis-halted session),
+   *      3) `session_runtime_states.state_version === expected_state_version` (#7).
+   */
+  commitSessionTurn(input: CommitTurnStateInput): CommitSessionTurnResult {
+    // 1. Independent usage booking BEFORE guarded state commit (#4).
+    let bookedUsage = false;
+    if (input.usage) {
+      this.recordLlmUsage({
+        session_id: input.session_id,
+        probe_id: input.probe_id,
+        initiator_id: input.initiator_id,
+        turn_number: input.turn_count,
+        usage: input.usage,
+        is_crisis_session: input.crisis_halted,
+        reservation_id: input.reservation_id,
+      });
+      bookedUsage = true;
+    }
+
+    // 2. Unconditional R8 crisis scrub (#5) — ignores state_version & probe revocation!
+    if (input.crisis_halted) {
+      const scrubbed = this.scrubSessionForCrisis({
+        session_id: input.session_id,
+        probe_id: input.probe_id,
+        initiator_id: input.initiator_id,
+        turn_count: input.turn_count,
+        history_retention_hours: input.history_retention_hours,
+      });
+      return { committed: true, new_tokens_used: scrubbed.new_tokens_used };
+    }
+
+    const now = this.nowIso();
+    const historyExpiresAt = addHoursIso(now, input.history_retention_hours);
+    const historyPurgeAfter = addHoursIso(now, input.history_retention_hours + 1);
+    const extraTokensToAdd = bookedUsage ? 0 : Math.max(0, input.tokens_added);
+
+    this.db.exec('BEGIN IMMEDIATE');
+    try {
+      // Guard 1 (#2): Re-verify probe is still active (and unexpired unless explicit expired-closure).
+      const probeRow = this.db
+        .prepare('SELECT status, expires_at FROM probes WHERE id = ? AND initiator_id = ?')
+        .get(input.probe_id, input.initiator_id) as
+        | { status: string; expires_at: string }
+        | undefined;
+
+      if (!probeRow || probeRow.status !== 'active') {
+        this.db.exec('ROLLBACK');
+        return { committed: false, reason: 'probe_not_active' };
+      }
+      if (!input.allow_expired_closure && probeRow.expires_at <= now) {
+        this.db.exec('ROLLBACK');
+        return { committed: false, reason: 'probe_expired' };
+      }
+
+      // Guard 2 (R8): Never allow a stale normal/closure write to overwrite a crisis-halted session.
+      const sesGuard = this.db
+        .prepare('SELECT crisis_halted FROM sessions WHERE id = ? AND probe_id = ? AND initiator_id = ?')
+        .get(input.session_id, input.probe_id, input.initiator_id) as
+        | { crisis_halted: number }
+        | undefined;
+
+      if (!sesGuard) {
+        this.db.exec('ROLLBACK');
+        return { committed: false, reason: 'probe_not_active' };
+      }
+      if (Number(sesGuard.crisis_halted) === 1) {
+        this.db.exec('ROLLBACK');
+        return { committed: false, reason: 'crisis_halted' };
+      }
+
+      // Guard 3 (#7): Optimistic lock on state_version.
       const updRuntime = this.db
         .prepare(
           `UPDATE session_runtime_states
@@ -2053,7 +2642,7 @@ export class ServerDatabase {
                   encrypted_history_ciphertext = ?,
                   history_expires_at = ?,
                   history_purge_after = ?,
-                  history_purged_at = ?,
+                  history_purged_at = NULL,
                   respondent_deliverables_json = ?,
                   state_version = state_version + 1,
                   last_active_at = ?,
@@ -2071,12 +2660,11 @@ export class ServerDatabase {
           input.derived_depth,
           input.core_b_stable_turns,
           input.graph_version,
-          input.crisis_halted ? null : input.last_diagnosis_json,
-          input.crisis_halted ? null : input.encrypted_history_ciphertext,
+          input.last_diagnosis_json,
+          input.encrypted_history_ciphertext,
           historyExpiresAt,
           historyPurgeAfter,
-          input.crisis_halted ? now : null,
-          input.crisis_halted ? null : input.respondent_deliverables_json,
+          input.respondent_deliverables_json,
           now,
           now,
           input.session_id,
@@ -2085,112 +2673,65 @@ export class ServerDatabase {
           input.expected_state_version,
         );
 
-      if (updRuntime.changes !== 1) {
+      if (Number(updRuntime.changes) !== 1) {
         this.db.exec('ROLLBACK');
-        return { committed: false, new_tokens_used: 0 };
+        return { committed: false, reason: 'version_conflict' };
       }
 
       this.db
         .prepare(
           `UPDATE sessions
               SET phase = ?,
-                  crisis_halted = ?,
+                  crisis_halted = 0,
                   turn_count = ?,
                   tokens_used = tokens_used + ?,
                   approval_status = ?,
                   convergence_status = ?,
-                  approved_brief_json = CASE WHEN ? = 1 THEN NULL ELSE approved_brief_json END,
                   updated_at = ?
             WHERE id = ? AND probe_id = ? AND initiator_id = ?`,
         )
         .run(
-          input.crisis_halted ? 'crisis_halted' : input.phase,
-          input.crisis_halted ? 1 : 0,
+          input.phase,
           input.turn_count,
-          Math.max(0, input.tokens_added),
-          input.crisis_halted ? 'withheld_crisis' : input.approval_status,
-          input.crisis_halted ? null : input.convergence_status,
-          input.crisis_halted ? 1 : 0,
+          extraTokensToAdd,
+          input.approval_status,
+          input.convergence_status,
           now,
           input.session_id,
           input.probe_id,
           input.initiator_id,
         );
 
-      // Sync structural iceberg nodes — on crisis_halted, wipe ALL nodes at the source (R8)!
+      // Sync structural iceberg nodes.
       this.db
         .prepare(
           'DELETE FROM iceberg_nodes WHERE session_id = ? AND probe_id = ? AND initiator_id = ?',
         )
         .run(input.session_id, input.probe_id, input.initiator_id);
 
-      if (!input.crisis_halted) {
-        const insertNode = this.db.prepare(
-          `INSERT INTO iceberg_nodes (
-            id, session_id, probe_id, initiator_id, node_key, node_type, label,
-            confidence, status, source, version, share_approved, created_at, updated_at
-          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      const insertNode = this.db.prepare(
+        `INSERT INTO iceberg_nodes (
+          id, session_id, probe_id, initiator_id, node_key, node_type, label,
+          confidence, status, source, version, share_approved, created_at, updated_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      );
+      for (const n of input.nodes) {
+        insertNode.run(
+          generateResourceId('nod'),
+          input.session_id,
+          input.probe_id,
+          input.initiator_id,
+          n.node_key,
+          n.node_type,
+          n.label,
+          n.confidence,
+          n.status,
+          n.source,
+          n.version,
+          n.share_approved ? 1 : 0,
+          n.created_at,
+          n.updated_at,
         );
-        for (const n of input.nodes) {
-          insertNode.run(
-            generateResourceId('nod'),
-            input.session_id,
-            input.probe_id,
-            input.initiator_id,
-            n.node_key,
-            n.node_type,
-            n.label,
-            n.confidence,
-            n.status,
-            n.source,
-            n.version,
-            n.share_approved ? 1 : 0,
-            n.created_at,
-            n.updated_at,
-          );
-        }
-      }
-
-      if (input.usage) {
-        this.db
-          .prepare(
-            `INSERT INTO llm_usage_logs (
-              recorded_at, usage_day, session_id, probe_id, initiator_id, turn_number,
-              model_fast, model_deep, llm_call_count, prompt_tokens, completion_tokens,
-              total_tokens, latency_ms, estimated_cost_usd, degraded_to_template, is_crisis_session
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-          )
-          .run(
-            now,
-            usageDay,
-            input.session_id,
-            input.probe_id,
-            input.initiator_id,
-            input.turn_count,
-            input.usage.model_fast ?? null,
-            input.usage.model_deep ?? null,
-            input.usage.llm_call_count,
-            input.usage.prompt_tokens,
-            input.usage.completion_tokens,
-            input.usage.total_tokens,
-            input.usage.latency_ms,
-            input.usage.estimated_cost_usd,
-            input.usage.degraded_to_template ? 1 : 0,
-            input.crisis_halted ? 1 : 0,
-          );
-      }
-
-      // R8: If this session triggered crisis, retroactively exclude ALL prior turns of this session
-      // from initiator-facing usage aggregates (`GET /api/usage`) while preserving them for
-      // operator-level global daily cost protection (`getGlobalDailyUsage`).
-      if (input.crisis_halted) {
-        this.db
-          .prepare(
-            `UPDATE llm_usage_logs
-                SET is_crisis_session = 1
-              WHERE session_id = ? AND probe_id = ? AND initiator_id = ?`,
-          )
-          .run(input.session_id, input.probe_id, input.initiator_id);
       }
 
       const sesRow = this.db

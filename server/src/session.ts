@@ -32,14 +32,23 @@ import {
   type SessionState,
   type TurnDiagnosis,
 } from '@iceberg/agent-core';
-import { decryptPrivateJson, deriveAes256Key, encryptPrivateJson } from './crypto.js';
+import {
+  decryptPrivateJson,
+  encryptPrivateJson,
+  generateResourceId,
+  resolveHistoryEncryptionKey,
+} from './crypto.js';
 import type {
+  CommitSessionTurnResult,
   LoadedSessionContext,
   ServerDatabase,
   StoredIcebergNodeRow,
 } from './db.js';
 import {
   CLOSING_MESSAGES,
+  DEFAULT_ESTIMATED_TURN_COST_USD,
+  DEFAULT_ESTIMATED_TURN_TOKENS,
+  DEFAULT_LEASE_TTL_SECONDS,
   DEFAULT_QUOTA_CONFIG,
   SessionTurnLock,
   evaluatePreTurnQuota,
@@ -269,6 +278,7 @@ export class SessionDialogueService {
   private readonly quotaConfig: QuotaConfig;
   private readonly encryptionKey: Buffer;
   private readonly turnLock = new SessionTurnLock();
+  private readonly instanceId = generateResourceId('srv');
   private readonly nowIso: () => string;
 
   constructor(
@@ -279,8 +289,76 @@ export class SessionDialogueService {
       ...DEFAULT_QUOTA_CONFIG,
       ...options.quotaConfig,
     };
-    this.encryptionKey = deriveAes256Key(options.historyEncryptionSecret);
+    this.encryptionKey = resolveHistoryEncryptionKey({
+      dbPath: db.dbPath,
+      secret: options.historyEncryptionSecret,
+    });
     this.nowIso = options.nowIso ?? (() => new Date().toISOString());
+  }
+
+  private mapCommitFailureToTurnOutcome(
+    ctx: LoadedSessionContext,
+    failure: Extract<CommitSessionTurnResult, { committed: false }>,
+  ): ProcessTurnOutcome {
+    switch (failure.reason) {
+      case 'probe_not_active':
+        return {
+          kind: 'not_found',
+          reason: 'probe_not_active',
+          probe_id: ctx.probe_id,
+          initiator_id: ctx.initiator_id,
+        };
+      case 'probe_expired':
+        return {
+          kind: 'expired',
+          probe_id: ctx.probe_id,
+          initiator_id: ctx.initiator_id,
+          reason: 'probe_expired',
+          deliverables: parseDeliverablesJson(ctx.runtime.respondent_deliverables_json),
+        };
+      case 'crisis_halted':
+        return {
+          kind: 'crisis_already_halted',
+          probe_id: ctx.probe_id,
+          initiator_id: ctx.initiator_id,
+          hotlines: HOTLINES_BY_REGION.CN,
+        };
+      case 'version_conflict':
+        return {
+          kind: 'conflict_in_progress',
+          probe_id: ctx.probe_id,
+          initiator_id: ctx.initiator_id,
+        };
+    }
+  }
+
+  private mapCommitFailureToEscapeOutcome(
+    ctx: LoadedSessionContext,
+    failure: Extract<CommitSessionTurnResult, { committed: false }>,
+  ): ProcessEscapeOutcome {
+    switch (failure.reason) {
+      case 'probe_not_active':
+      case 'probe_expired':
+        return {
+          kind: 'not_found',
+          reason: failure.reason,
+          probe_id: ctx.probe_id,
+          initiator_id: ctx.initiator_id,
+        };
+      case 'crisis_halted':
+        return {
+          kind: 'crisis_already_halted',
+          probe_id: ctx.probe_id,
+          initiator_id: ctx.initiator_id,
+          hotlines: HOTLINES_BY_REGION.CN,
+        };
+      case 'version_conflict':
+        return {
+          kind: 'conflict_in_progress',
+          probe_id: ctx.probe_id,
+          initiator_id: ctx.initiator_id,
+        };
+    }
   }
 
   async processTurn(
@@ -291,6 +369,10 @@ export class SessionDialogueService {
     if (!this.turnLock.tryAcquire(sessionId)) {
       return { kind: 'conflict_in_progress' };
     }
+
+    const leaseOwner = `${this.instanceId}:${generateResourceId('lse')}`;
+    let leaseAcquired = false;
+    let activeReservationId: string | undefined;
 
     try {
       const loaded = this.db.loadAuthenticatedSessionContext(sessionId, authHeader);
@@ -304,6 +386,24 @@ export class SessionDialogueService {
       }
 
       const ctx = loaded.context;
+
+      // Multi-instance shared DB lease (#4): prevents two instances from running overlapping turns
+      // on the same session even when in-process SessionTurnLock is separate per instance.
+      leaseAcquired = this.db.acquireSessionLease({
+        session_id: ctx.session_id,
+        probe_id: ctx.probe_id,
+        initiator_id: ctx.initiator_id,
+        lease_owner: leaseOwner,
+        ttl_seconds: this.quotaConfig.lease_ttl_seconds ?? DEFAULT_LEASE_TTL_SECONDS,
+      });
+      if (!leaseAcquired) {
+        return {
+          kind: 'conflict_in_progress',
+          probe_id: ctx.probe_id,
+          initiator_id: ctx.initiator_id,
+        };
+      }
+
       const now = this.nowIso();
       const daily = this.db.getGlobalDailyUsage(now.slice(0, 10));
       const effectiveMaxTurns = ctx.max_turns;
@@ -362,7 +462,16 @@ export class SessionDialogueService {
             now_iso: now,
           });
           deliverables = toRespondentDeliverables(compiled);
-          this.commitClosureOnly(ctx, state, 'unconverged_budget_exhausted', deliverables);
+          const closed = this.commitClosureOnly(
+            ctx,
+            state,
+            'unconverged_budget_exhausted',
+            deliverables,
+            { allowExpiredClosure: true },
+          );
+          if (!closed.committed) {
+            return this.mapCommitFailureToTurnOutcome(ctx, closed);
+          }
         }
         return {
           kind: 'expired',
@@ -384,7 +493,10 @@ export class SessionDialogueService {
             ? CLOSING_MESSAGES.token_budget_exhausted
             : CLOSING_MESSAGES.turn_budget_exhausted;
 
-        this.commitClosureOnly(ctx, state, convStatus, deliverables);
+        const closed = this.commitClosureOnly(ctx, state, convStatus, deliverables);
+        if (!closed.committed) {
+          return this.mapCommitFailureToTurnOutcome(ctx, closed);
+        }
 
         return {
           kind: 'ok',
@@ -412,17 +524,22 @@ export class SessionDialogueService {
         };
       }
 
-      if (decision.action === 'global_cap_exceeded') {
+      const handleGlobalBudgetExhausted = (
+        reason: 'global_daily_cost_cap' | 'global_daily_token_cap',
+      ): ProcessTurnOutcome => {
         if (ctx.turn_count > 0) {
           const convStatus: ConvergenceStatus = isCoreBStable(state)
             ? 'converged'
             : 'unconverged_budget_exhausted';
           const compiled = compileDeliverables(state, convStatus, { now_iso: now });
           const deliverables = toRespondentDeliverables(compiled);
-          this.commitClosureOnly(ctx, state, convStatus, deliverables);
+          const closed = this.commitClosureOnly(ctx, state, convStatus, deliverables);
+          if (!closed.committed) {
+            return this.mapCommitFailureToTurnOutcome(ctx, closed);
+          }
           return {
             kind: 'ok',
-            audit_reason: `pre_turn_${decision.reason}`,
+            audit_reason: `pre_turn_${reason}`,
             probe_id: ctx.probe_id,
             initiator_id: ctx.initiator_id,
             response: {
@@ -449,11 +566,15 @@ export class SessionDialogueService {
           kind: 'service_budget_exhausted',
           probe_id: ctx.probe_id,
           initiator_id: ctx.initiator_id,
-          reason: decision.reason,
+          reason,
         };
+      };
+
+      if (decision.action === 'global_cap_exceeded') {
+        return handleGlobalBudgetExhausted(decision.reason);
       }
 
-      // Allowed to execute LLM turn via @iceberg/agent-core runTurn!
+      // Allowed to execute LLM turn — verify provider exists before reserving global budget.
       if (!this.options.provider) {
         return {
           kind: 'provider_unavailable',
@@ -461,6 +582,24 @@ export class SessionDialogueService {
           initiator_id: ctx.initiator_id,
         };
       }
+
+      // Atomic cross-session / cross-instance global budget reservation (#3).
+      const reservation = this.db.reserveGlobalBudget({
+        session_id: ctx.session_id,
+        probe_id: ctx.probe_id,
+        initiator_id: ctx.initiator_id,
+        cost_cap_usd: this.quotaConfig.global_daily_cost_cap_usd,
+        token_cap: this.quotaConfig.global_daily_token_cap,
+        estimated_turn_cost_usd: this.quotaConfig.estimated_turn_cost_usd,
+        estimated_turn_tokens: this.quotaConfig.estimated_turn_tokens,
+        default_turn_cost_usd: DEFAULT_ESTIMATED_TURN_COST_USD,
+        default_turn_tokens: DEFAULT_ESTIMATED_TURN_TOKENS,
+        ttl_seconds: this.quotaConfig.lease_ttl_seconds ?? DEFAULT_LEASE_TTL_SECONDS,
+      });
+      if (!reservation.reserved) {
+        return handleGlobalBudgetExhausted(reservation.reason);
+      }
+      activeReservationId = reservation.reservation_id;
 
       // Strictly R12: memory_store is undefined (longitudinal memory hard-disabled for unauthenticated respondents).
       const turnRes = await runTurn(state, userText, {
@@ -474,45 +613,39 @@ export class SessionDialogueService {
 
       const usage = turnRes.trace.total_usage;
 
-      // R8 Crisis Non-Disclosure: immediately scrub all artifacts at the data source!
+      // Step 1 (#4): Independently commit real LLM usage & settle reservation BEFORE state commit.
+      // Even if the subsequent state commit hits a version conflict or probe revocation, real spend
+      // is permanently accounted in `llm_usage_logs` and reflected in `getGlobalDailyUsage()`.
+      this.db.recordLlmUsage({
+        session_id: ctx.session_id,
+        probe_id: ctx.probe_id,
+        initiator_id: ctx.initiator_id,
+        turn_number: turnRes.state.turn_count,
+        is_crisis_session: turnRes.crisis.triggered,
+        reservation_id: activeReservationId,
+        usage: {
+          model_fast: turnRes.trace.models.fast_judge,
+          model_deep: turnRes.trace.models.deep_guide,
+          llm_call_count: turnRes.trace.llm_call_count,
+          prompt_tokens: usage.prompt_tokens,
+          completion_tokens: usage.completion_tokens,
+          total_tokens: usage.total_tokens,
+          latency_ms: usage.latency_ms,
+          estimated_cost_usd: usage.estimated_cost_usd ?? 0,
+          degraded_to_template: turnRes.trace.degraded_to_template,
+        },
+      });
+      activeReservationId = undefined;
+
+      // Step 2 (#5, #2): R8 Crisis Non-Disclosure — UNCONDITIONAL data-source scrub!
+      // Intentionally bypasses `state_version` & `probe.status` guards so R8 deletion ALWAYS wins.
       if (turnRes.crisis.triggered) {
-        this.db.commitSessionTurn({
+        this.db.scrubSessionForCrisis({
           session_id: ctx.session_id,
           probe_id: ctx.probe_id,
           initiator_id: ctx.initiator_id,
-          expected_state_version: ctx.runtime.state_version,
-          phase: 'crisis_halted',
-          crisis_halted: true,
           turn_count: turnRes.state.turn_count,
-          tokens_added: usage.total_tokens,
-          approval_status: 'withheld_crisis',
-          convergence_status: null,
-          reflection_count: turnRes.state.reflection_count,
-          question_count: turnRes.state.question_count,
-          consecutive_questions: turnRes.state.consecutive_questions,
-          consecutive_de_armor: turnRes.state.consecutive_de_armor,
-          de_armor_latched: turnRes.state.de_armor_latched,
-          rolling_window_json: JSON.stringify(turnRes.state.rolling_window),
-          escape_requested: false,
-          derived_depth: 1,
-          core_b_stable_turns: 0,
-          graph_version: 0,
-          last_diagnosis_json: null,
-          encrypted_history_ciphertext: null,
           history_retention_hours: this.quotaConfig.history_retention_hours,
-          respondent_deliverables_json: null,
-          nodes: [],
-          usage: {
-            model_fast: turnRes.trace.models.fast_judge,
-            model_deep: turnRes.trace.models.deep_guide,
-            llm_call_count: turnRes.trace.llm_call_count,
-            prompt_tokens: usage.prompt_tokens,
-            completion_tokens: usage.completion_tokens,
-            total_tokens: usage.total_tokens,
-            latency_ms: usage.latency_ms,
-            estimated_cost_usd: usage.estimated_cost_usd ?? 0,
-            degraded_to_template: turnRes.trace.degraded_to_template,
-          },
         });
 
         return {
@@ -586,6 +719,8 @@ export class SessionDialogueService {
         ctx.session_id,
       );
 
+      // Step 3 (#2, #7): Guarded state commit (re-checks probe.status, expires_at, crisis_halted, state_version).
+      // tokens_added is 0 because `recordLlmUsage()` already atomically incremented `sessions.tokens_used`.
       const committed = this.db.commitSessionTurn({
         session_id: ctx.session_id,
         probe_id: ctx.probe_id,
@@ -594,7 +729,7 @@ export class SessionDialogueService {
         phase: deliverables ? 'completed' : nextState.phase,
         crisis_halted: false,
         turn_count: nextState.turn_count,
-        tokens_added: usage.total_tokens,
+        tokens_added: 0,
         approval_status: ctx.approval_status,
         convergence_status: convergenceStatus,
         reflection_count: nextState.reflection_count,
@@ -614,25 +749,10 @@ export class SessionDialogueService {
         history_retention_hours: this.quotaConfig.history_retention_hours,
         respondent_deliverables_json: deliverables ? JSON.stringify(deliverables) : null,
         nodes: storedNodes,
-        usage: {
-          model_fast: turnRes.trace.models.fast_judge,
-          model_deep: turnRes.trace.models.deep_guide,
-          llm_call_count: turnRes.trace.llm_call_count,
-          prompt_tokens: usage.prompt_tokens,
-          completion_tokens: usage.completion_tokens,
-          total_tokens: usage.total_tokens,
-          latency_ms: usage.latency_ms,
-          estimated_cost_usd: usage.estimated_cost_usd ?? 0,
-          degraded_to_template: turnRes.trace.degraded_to_template,
-        },
       });
 
       if (!committed.committed) {
-        return {
-          kind: 'conflict_in_progress',
-          probe_id: ctx.probe_id,
-          initiator_id: ctx.initiator_id,
-        };
+        return this.mapCommitFailureToTurnOutcome(ctx, committed);
       }
 
       return {
@@ -664,6 +784,12 @@ export class SessionDialogueService {
         },
       };
     } finally {
+      if (activeReservationId) {
+        this.db.releaseGlobalBudgetReservation(activeReservationId);
+      }
+      if (leaseAcquired) {
+        this.db.releaseSessionLease(sessionId, leaseOwner);
+      }
       this.turnLock.release(sessionId);
     }
   }
@@ -679,6 +805,9 @@ export class SessionDialogueService {
       return { kind: 'conflict_in_progress' };
     }
 
+    const leaseOwner = `${this.instanceId}:${generateResourceId('lse')}`;
+    let leaseAcquired = false;
+
     try {
       const loaded = this.db.loadAuthenticatedSessionContext(sessionId, authHeader);
       if (!loaded.ok) {
@@ -691,6 +820,21 @@ export class SessionDialogueService {
       }
 
       const ctx = loaded.context;
+      leaseAcquired = this.db.acquireSessionLease({
+        session_id: ctx.session_id,
+        probe_id: ctx.probe_id,
+        initiator_id: ctx.initiator_id,
+        lease_owner: leaseOwner,
+        ttl_seconds: this.quotaConfig.lease_ttl_seconds ?? DEFAULT_LEASE_TTL_SECONDS,
+      });
+      if (!leaseAcquired) {
+        return {
+          kind: 'conflict_in_progress',
+          probe_id: ctx.probe_id,
+          initiator_id: ctx.initiator_id,
+        };
+      }
+
       if (ctx.crisis_halted || ctx.phase === 'crisis_halted') {
         return {
           kind: 'crisis_already_halted',
@@ -723,7 +867,10 @@ export class SessionDialogueService {
       const escaped = await runEscapeToBrief(state, { now_iso: now });
       const deliverables = toRespondentDeliverables(escaped.deliverables);
 
-      this.commitClosureOnly(ctx, escaped.state, 'escape_requested', deliverables);
+      const closed = this.commitClosureOnly(ctx, escaped.state, 'escape_requested', deliverables);
+      if (!closed.committed) {
+        return this.mapCommitFailureToEscapeOutcome(ctx, closed);
+      }
 
       return {
         kind: 'ok',
@@ -741,6 +888,9 @@ export class SessionDialogueService {
         },
       };
     } finally {
+      if (leaseAcquired) {
+        this.db.releaseSessionLease(sessionId, leaseOwner);
+      }
       this.turnLock.release(sessionId);
     }
   }
@@ -750,7 +900,8 @@ export class SessionDialogueService {
     state: SessionState,
     convergenceStatus: ConvergenceStatus,
     deliverables: RespondentDeliverablesView,
-  ): void {
+    options: { allowExpiredClosure?: boolean } = {},
+  ): CommitSessionTurnResult {
     const { rows: storedNodes, nodePrivate } = extractStoredNodes(state);
     const encryptedHistory = ctx.runtime.encrypted_history_ciphertext
       ? encryptPrivateJson(
@@ -760,7 +911,7 @@ export class SessionDialogueService {
         )
       : null;
 
-    this.db.commitSessionTurn({
+    return this.db.commitSessionTurn({
       session_id: ctx.session_id,
       probe_id: ctx.probe_id,
       initiator_id: ctx.initiator_id,
@@ -786,6 +937,7 @@ export class SessionDialogueService {
       history_retention_hours: this.quotaConfig.history_retention_hours,
       respondent_deliverables_json: JSON.stringify(deliverables),
       nodes: storedNodes,
+      allow_expired_closure: options.allowExpiredClosure,
     });
   }
 }

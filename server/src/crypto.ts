@@ -62,14 +62,64 @@ export function safeEqualHex(a: string, b: string): boolean {
   return timingSafeEqual(bufA, bufB);
 }
 
+/** Minimum character length for `ICEBERG_HISTORY_ENCRYPTION_SECRET` on persistent storage. */
+export const MIN_HISTORY_ENCRYPTION_SECRET_LENGTH = 32;
+
+export class InvalidEncryptionConfigError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = 'InvalidEncryptionConfigError';
+  }
+}
+
 /**
  * Derive a 32-byte AES-256 key from a configured secret (or ephemeral per-process CSPRNG key).
+ * For persistent SQLite storage, ALWAYS use `resolveHistoryEncryptionKey()` so restarts never
+ * silently generate an incompatible random key.
  */
 export function deriveAes256Key(secret?: string): Buffer {
   if (secret && secret.trim().length > 0) {
     return createHash('sha256').update(`iceberg-history-v1:${secret.trim()}`, 'utf8').digest();
   }
   return randomBytes(32);
+}
+
+/**
+ * Enforce the deployment encryption key contract:
+ *  - Persistent SQLite DB paths (`dbPath !== ':memory:'`) MUST provide a stable secret of at least
+ *    `MIN_HISTORY_ENCRYPTION_SECRET_LENGTH` (32) characters; never silently fall back to random bytes.
+ *  - Ephemeral `:memory:` databases may omit the secret and receive a per-process CSPRNG key;
+ *    if a secret IS explicitly provided, it must still satisfy the >= 32 char minimum.
+ */
+export function resolveHistoryEncryptionKey(options: {
+  dbPath: string;
+  secret?: string;
+}): Buffer {
+  const isMemory = options.dbPath.trim() === ':memory:';
+  const trimmed = options.secret?.trim() ?? '';
+
+  if (trimmed.length === 0) {
+    if (isMemory) {
+      return randomBytes(32);
+    }
+    throw new InvalidEncryptionConfigError(
+      `Persistent SQLite storage ("${options.dbPath}") requires ICEBERG_HISTORY_ENCRYPTION_SECRET ` +
+        `to be set (>= ${MIN_HISTORY_ENCRYPTION_SECRET_LENGTH} characters). Without a stable secret, ` +
+        `encrypted session history becomes permanently unreadable after restart. ` +
+        `Fix: generate one with \`openssl rand -base64 32\` and export ICEBERG_HISTORY_ENCRYPTION_SECRET, ` +
+        `or explicitly set ICEBERG_DB_PATH=:memory: for ephemeral testing.`,
+    );
+  }
+
+  if (trimmed.length < MIN_HISTORY_ENCRYPTION_SECRET_LENGTH) {
+    throw new InvalidEncryptionConfigError(
+      `ICEBERG_HISTORY_ENCRYPTION_SECRET is too short (${trimmed.length} chars; minimum is ` +
+        `${MIN_HISTORY_ENCRYPTION_SECRET_LENGTH} characters for sufficient entropy). ` +
+        `Fix: generate a strong secret with \`openssl rand -base64 32\`.`,
+    );
+  }
+
+  return deriveAes256Key(trimmed);
 }
 
 /**

@@ -122,7 +122,7 @@ test('Multi-turn context persistence, DB reconstruction equivalence, encrypted d
     }),
   });
 
-  const historySecret = 'test-history-secret-key';
+  const historySecret = 'test-history-secret-key-at-least-32-chars-long-001';
   const srv = createIcebergServer({
     provider,
     historyEncryptionSecret: historySecret,

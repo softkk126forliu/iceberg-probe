@@ -12,12 +12,17 @@
 
 import type { QuotaConfig } from './types.js';
 
+export const DEFAULT_ESTIMATED_TURN_COST_USD = 0.05;
+export const DEFAULT_ESTIMATED_TURN_TOKENS = 4_000;
+export const DEFAULT_LEASE_TTL_SECONDS = 120;
+
 export const DEFAULT_QUOTA_CONFIG: QuotaConfig = {
   default_max_turns: 8,
   default_max_tokens: 20_000,
   global_daily_cost_cap_usd: 5.0,
   global_daily_token_cap: 2_000_000,
   history_retention_hours: 24,
+  lease_ttl_seconds: DEFAULT_LEASE_TTL_SECONDS,
 };
 
 export interface PreTurnQuotaInput {

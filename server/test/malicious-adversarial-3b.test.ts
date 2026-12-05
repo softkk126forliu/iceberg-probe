@@ -38,15 +38,17 @@ test('§5.1 Malicious adversarial suite (Step 3b): all 6 attack vectors blocked 
   process.env.OPENROUTER_API_KEY = SERVER_KEY_CANARY;
 
   const recordedRequests: LLMRequest[] = [];
-  let delayMs = 0;
+  let holdFirstCallGate: Promise<void> | null = null;
   let throwKeyLeakError = false;
 
   const spyProvider = {
     name: 'spy-mock',
     async complete(req: LLMRequest): Promise<LLMResponse> {
       recordedRequests.push(req);
-      if (delayMs > 0) {
-        await new Promise((r) => setTimeout(r, delayMs));
+      if (holdFirstCallGate) {
+        const gate = holdFirstCallGate;
+        holdFirstCallGate = null;
+        await gate;
       }
       if (throwKeyLeakError) {
         throw new Error(`Upstream crash Bearer ${SERVER_KEY_CANARY} stack leaked`);
@@ -185,8 +187,12 @@ test('§5.1 Malicious adversarial suite (Step 3b): all 6 attack vectors blocked 
     // ------------------------------------------------------------------------
     // Attack 4: 20 concurrent requests hitting the SAME session -> 1 wins, 19 get 409, zero overspend
     // ------------------------------------------------------------------------
-    delayMs = 40;
+    let releaseWinner!: () => void;
+    holdFirstCallGate = new Promise<void>((resolveGate) => {
+      releaseWinner = resolveGate;
+    });
     const callsBefore = recordedRequests.length;
+    let conflictsObserved = 0;
     const burst = await Promise.all(
       Array.from({ length: 20 }, (_, idx) =>
         fetch(`${baseUrl}/api/sessions/${sesA.response.session_id}/turns`, {
@@ -196,10 +202,19 @@ test('§5.1 Malicious adversarial suite (Step 3b): all 6 attack vectors blocked 
             'Content-Type': 'application/json',
           },
           body: JSON.stringify({ text: `并发第 ${idx} 条消息` }),
-        }).then(async (r) => ({ status: r.status, text: await r.text(), headers: r.headers })),
+        }).then(async (r) => {
+          const item = { status: r.status, text: await r.text(), headers: r.headers };
+          if (r.status === 409) {
+            conflictsObserved += 1;
+            if (conflictsObserved === 19) {
+              releaseWinner();
+            }
+          }
+          return item;
+        }),
       ),
     );
-    delayMs = 0;
+    releaseWinner();
 
     const okBurst = burst.filter((b) => b.status === 200);
     const conflictBurst = burst.filter((b) => b.status === 409);

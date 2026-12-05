@@ -16,6 +16,10 @@ import {
   type LLMProvider,
 } from '@iceberg/agent-core';
 import {
+  InvalidEncryptionConfigError,
+  resolveHistoryEncryptionKey,
+} from './crypto.js';
+import {
   MigrationError,
   ServerDatabase,
   UnsupportedNodeRuntimeError,
@@ -50,7 +54,14 @@ export interface IcebergServerHandle {
 }
 
 export function createIcebergServer(options: CreateServerOptions = {}): IcebergServerHandle {
-  const db = new ServerDatabase(options.dbPath ?? ':memory:', {
+  const effectiveDbPath = options.dbPath ?? ':memory:';
+  // Enforce deployment encryption key contract BEFORE opening persistent SQLite files (#6).
+  resolveHistoryEncryptionKey({
+    dbPath: effectiveDbPath,
+    secret: options.historyEncryptionSecret,
+  });
+
+  const db = new ServerDatabase(effectiveDbPath, {
     nowIso: options.nowIso,
     autoMigrate: true,
   });
@@ -148,6 +159,12 @@ async function main(): Promise<void> {
   }
 
   try {
+    // Validate history encryption secret BEFORE creating directories or opening persistent SQLite (#6).
+    resolveHistoryEncryptionKey({
+      dbPath,
+      secret: process.env.ICEBERG_HISTORY_ENCRYPTION_SECRET,
+    });
+
     // Auto-create parent directory for the default persistent path (`./data/iceberg.sqlite`).
     // Explicit invalid paths (e.g. `/nonexistent-dir/db.sqlite`) are NOT auto-mkdir'd so
     // filesystem/permission errors surface cleanly as RUNTIME_ERROR (exit code 1).
@@ -173,6 +190,10 @@ async function main(): Promise<void> {
     process.once('SIGINT', shutdown);
     process.once('SIGTERM', shutdown);
   } catch (err) {
+    if (err instanceof InvalidEncryptionConfigError) {
+      console.error(`[INVALID CONFIG] ${err.message}`);
+      process.exit(SERVER_EXIT_CODES.INVALID_CONFIG);
+    }
     if (err instanceof UnsupportedNodeRuntimeError) {
       console.error(`[UNSUPPORTED NODE] ${err.message}`);
       process.exit(SERVER_EXIT_CODES.UNSUPPORTED_NODE_VERSION);

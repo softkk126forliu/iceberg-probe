@@ -72,7 +72,12 @@ test('C-2: openSqliteDatabase separates node:sqlite load errors from filesystem/
   let stderr = '';
   try {
     execFileSync(process.execPath, [SERVER_ENTRY_JS], {
-      env: { ...process.env, ICEBERG_DB_PATH: badPath, PORT: '0' },
+      env: {
+        ...process.env,
+        ICEBERG_DB_PATH: badPath,
+        ICEBERG_HISTORY_ENCRYPTION_SECRET: 'test-valid-32-char-secret-for-c2-error-check-0001',
+        PORT: '0',
+      },
       encoding: 'utf8',
       stdio: ['ignore', 'pipe', 'pipe'],
     });
@@ -99,12 +104,14 @@ test('Migrations v1, v2 & v3: forward, idempotent repeat, dirty v1 rejection, v3
     assert.equal(r1.current_version, 3);
     assert.deepEqual(listUserTables(raw), [
       'audit_logs',
+      'global_budget_reservations',
       'iceberg_nodes',
       'initiator_credentials',
       'initiators',
       'llm_usage_logs',
       'probes',
       'session_runtime_states',
+      'session_turn_leases',
       'sessions',
       'short_links',
     ]);
