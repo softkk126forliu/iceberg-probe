@@ -72,7 +72,12 @@ test('C-2: openSqliteDatabase separates node:sqlite load errors from filesystem/
   let stderr = '';
   try {
     execFileSync(process.execPath, [SERVER_ENTRY_JS], {
-      env: { ...process.env, ICEBERG_DB_PATH: badPath, PORT: '0' },
+      env: {
+        ...process.env,
+        ICEBERG_DB_PATH: badPath,
+        ICEBERG_HISTORY_ENCRYPTION_SECRET: 'test-valid-32-char-secret-for-c2-error-check-0001',
+        PORT: '0',
+      },
       encoding: 'utf8',
       stdio: ['ignore', 'pipe', 'pipe'],
     });
@@ -86,28 +91,32 @@ test('C-2: openSqliteDatabase separates node:sqlite load errors from filesystem/
   assert.doesNotMatch(stderr, /\[UNSUPPORTED NODE\]/);
 });
 
-test('Migrations v1 & v2: forward, idempotent repeat, dirty v1 rejection, v2->v1->v0 rollback, and atomic failure rollback', () => {
+test('Migrations v1, v2 & v3: forward, idempotent repeat, dirty v1 rejection, v3->v1->v0 rollback, and atomic failure rollback', () => {
   const dir = mkdtempSync(join(tmpdir(), 'iceberg-srv-mig-'));
   const dbPath = join(dir, 'test.sqlite');
   const raw = openSqliteDatabase(dbPath);
   raw.exec('PRAGMA foreign_keys = ON;');
 
   try {
-    // 1. Forward migrations (v1 + v2)
+    // 1. Forward migrations (v1 + v2 + v3)
     const r1 = runMigrations(raw, MIGRATIONS);
-    assert.deepEqual(r1.applied, [1, 2]);
-    assert.equal(r1.current_version, 2);
+    assert.deepEqual(r1.applied, [1, 2, 3]);
+    assert.equal(r1.current_version, 3);
     assert.deepEqual(listUserTables(raw), [
       'audit_logs',
+      'global_budget_reservations',
       'iceberg_nodes',
       'initiator_credentials',
       'initiators',
+      'llm_usage_logs',
       'probes',
+      'session_runtime_states',
+      'session_turn_leases',
       'sessions',
       'short_links',
     ]);
 
-    // Insert valid data to prove idempotent repeat and v2->v1 rollback preserve data
+    // Insert valid data to prove idempotent repeat and v3->v1 rollback preserve data
     raw
       .prepare(
         `INSERT INTO initiators (id, display_name, role_context, status, created_at, updated_at)
@@ -118,18 +127,18 @@ test('Migrations v1 & v2: forward, idempotent repeat, dirty v1 rejection, v2->v1
     // 2. Idempotent repeat
     const r2 = runMigrations(raw, MIGRATIONS);
     assert.deepEqual(r2.applied, []);
-    assert.equal(r2.current_version, 2);
+    assert.equal(r2.current_version, 3);
     const kept = raw.prepare("SELECT display_name FROM initiators WHERE id = 'init_keep'").get() as
       | { display_name: string }
       | undefined;
     assert.equal(kept?.display_name, 'Keep Me');
 
-    // 3. Failed migration v3 rolls back atomically (zero partial tables left behind)
+    // 3. Failed migration v4 rolls back atomically (zero partial tables left behind)
     const failingMigrations: Migration[] = [
       ...MIGRATIONS,
       {
-        version: 3,
-        name: '003_intentional_failure',
+        version: 4,
+        name: '004_intentional_failure',
         up(db) {
           db.exec('CREATE TABLE half_baked_table (id TEXT PRIMARY KEY);');
           db.exec('INSERT INTO non_existent_table VALUES (1);');
@@ -141,14 +150,14 @@ test('Migrations v1 & v2: forward, idempotent repeat, dirty v1 rejection, v2->v1
     ];
     assert.throws(
       () => runMigrations(raw, failingMigrations),
-      (err: unknown) => err instanceof MigrationError && err.version === 3 && err.direction === 'up',
+      (err: unknown) => err instanceof MigrationError && err.version === 4 && err.direction === 'up',
     );
-    assert.equal(getSchemaVersion(raw), 2);
+    assert.equal(getSchemaVersion(raw), 3);
     assert.ok(!listUserTables(raw).includes('half_baked_table'));
 
-    // 4. Clean rollback v2 -> v1 preserves data, then dirty v1 row blocks v1 -> v2 upgrade!
+    // 4. Clean rollback v3 -> v1 preserves data, then dirty v1 row blocks v1 -> v2 upgrade!
     const rb1 = rollbackMigrations(raw, 1, MIGRATIONS);
-    assert.deepEqual(rb1.rolled_back, [2]);
+    assert.deepEqual(rb1.rolled_back, [3, 2]);
     assert.equal(rb1.current_version, 1);
 
     // Insert a legacy v1 row violating B-1 (purge_after < expires_at)
@@ -182,10 +191,10 @@ test('Migrations v1 & v2: forward, idempotent repeat, dirty v1 rejection, v2->v1
     assert.equal(rb0.current_version, 0);
     assert.deepEqual(listUserTables(raw), []);
 
-    // Re-apply cleanly from v0 -> v2
+    // Re-apply cleanly from v0 -> v3
     const r3 = runMigrations(raw, MIGRATIONS);
-    assert.deepEqual(r3.applied, [1, 2]);
-    assert.equal(r3.current_version, 2);
+    assert.deepEqual(r3.applied, [1, 2, 3]);
+    assert.equal(r3.current_version, 3);
   } finally {
     raw.close();
     rmSync(dir, { recursive: true, force: true });

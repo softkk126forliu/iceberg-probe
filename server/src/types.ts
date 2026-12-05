@@ -226,6 +226,101 @@ export interface RespondentSessionResponse {
   phase: SessionPhase;
   approval_status: ApprovalStatus;
   turn_count: number;
+  max_turns: number;
+  convergence_status: ConvergenceStatus | null;
   session_expires_at: string;
   probe: RespondentProbeView;
 }
+
+// ============================================================================
+// Step 3b: Dialogue Progression, Quota & Cost Observability Contracts
+// ============================================================================
+
+export type ClosureReason =
+  | 'converged'
+  | 'escape_requested'
+  | 'turn_budget_exhausted'
+  | 'token_budget_exhausted'
+  | 'global_budget_exhausted'
+  | 'session_expired'
+  | 'crisis_halted';
+
+export interface RespondentDeliverablesView {
+  self_insight_card: {
+    surface_A: string[];
+    protective_shell: string[];
+    assumptions: string[];
+    core_B: Array<{ label: string; confidence: number; status: NodeStatus }>;
+    convergence_status: ConvergenceStatus;
+    disclaimer: string;
+  };
+  brief_preview: {
+    convergence_status: ConvergenceStatus;
+    low_confidence_warning: boolean;
+    unconverged_notice: string | null;
+    markdown: string;
+    disclaimer: string;
+  };
+}
+
+export interface RespondentHotline {
+  region: string;
+  name: string;
+  phone: string;
+  note: string;
+}
+
+export interface RespondentTurnResponse {
+  session_id: string;
+  turn_number: number;
+  max_turns: number;
+  phase: SessionPhase;
+  derived_depth: number;
+  reply_text: string;
+  candidate_chips: string[];
+  converged: boolean;
+  crisis_halted: boolean;
+  convergence_status: ConvergenceStatus | null;
+  closure_reason: ClosureReason | null;
+  closing_message: string | null;
+  /** True when the LLM provider errored/timed out and the kernel explicitly degraded to a safe template. */
+  service_degraded: boolean;
+  deliverables: RespondentDeliverablesView | null;
+  hotlines: RespondentHotline[];
+  disclaimer: string;
+}
+
+export interface RespondentEscapeResponse {
+  session_id: string;
+  phase: SessionPhase;
+  converged: true;
+  convergence_status: 'escape_requested';
+  closure_reason: 'escape_requested';
+  closing_message: string;
+  deliverables: RespondentDeliverablesView;
+  disclaimer: string;
+}
+
+export interface QuotaConfig {
+  default_max_turns: number;
+  default_max_tokens: number;
+  global_daily_cost_cap_usd: number;
+  global_daily_token_cap: number;
+  history_retention_hours: number;
+  /** Optional explicit per-turn cost reservation for atomic global budget admission. */
+  estimated_turn_cost_usd?: number;
+  /** Optional explicit per-turn token reservation for atomic global budget admission. */
+  estimated_turn_tokens?: number;
+  /** Shared DB session turn lease TTL in seconds (default 120s). */
+  lease_ttl_seconds?: number;
+}
+
+export interface UsageAggregateSummary {
+  total_turns_recorded: number;
+  total_llm_calls: number;
+  prompt_tokens: number;
+  completion_tokens: number;
+  total_tokens: number;
+  estimated_cost_usd: number;
+}
+
