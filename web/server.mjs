@@ -221,7 +221,12 @@ export function createWebStaticServer(options = {}) {
     }
 
     const isSpaEntryRoute =
-      decodedPathname === '/' || /^\/s\/[^/]+\/?$/.test(decodedPathname);
+      decodedPathname === '/' ||
+      /^\/s\/[^/]+\/?$/.test(decodedPathname) ||
+      decodedPathname === '/initiator' ||
+      /^\/initiator(?:\/[A-Za-z0-9_-]+)+\/?$/.test(decodedPathname) ||
+      decodedPathname === '/observer' ||
+      decodedPathname === '/observer/';
 
     const relativeTarget = isSpaEntryRoute
       ? 'index.html'

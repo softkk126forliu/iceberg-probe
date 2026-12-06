@@ -12,7 +12,6 @@ interface NodeDrawerProps {
   nodes: readonly EffectiveNodeView[];
   onEditLabel: (nodeKey: string, nextLabel: string) => void;
   onToggleDelete: (nodeKey: string, deleted: boolean) => void;
-  onChangeConfidence: (nodeKey: string, confidence: number) => void;
   onClose: () => void;
 }
 
@@ -21,7 +20,6 @@ export function NodeDrawer({
   nodes,
   onEditLabel,
   onToggleDelete,
-  onChangeConfidence,
   onClose,
 }: NodeDrawerProps) {
   const [editingKey, setEditingKey] = useState<string | null>(null);
@@ -54,7 +52,7 @@ export function NodeDrawer({
         <div>
           <h2 className="drawer-title">冰山节点抽屉（本地内存暂存）</h2>
           <p className="drawer-hint">
-            可在此改写文案、删除误判节点或调整自评确信度。改写与排除决策将在核准页随提交生效；确信度滑块仅在本地内存暂存用于自查（当前服务端 API 尚未接收确信度覆盖）。
+            可在此改写文案或删除误判节点。改写与排除决策将在核准页随提交生效。
           </p>
         </div>
         <button
@@ -135,26 +133,6 @@ export function NodeDrawer({
                 {node.r10_notice && (
                   <p className="r10-note">{node.r10_notice}</p>
                 )}
-
-                <div className="confidence-row">
-                  <label htmlFor={`conf-${node.node_key}`} className="confidence-label">
-                    确信度：<strong data-testid={`drawer-confidence-${node.node_key}`}>{node.confidence}%</strong>
-                    {node.has_local_confidence_edit && (
-                      <span className="local-tag">（本地暂存）</span>
-                    )}
-                  </label>
-                  <input
-                    id={`conf-${node.node_key}`}
-                    data-testid={`drawer-slider-${node.node_key}`}
-                    type="range"
-                    min={0}
-                    max={100}
-                    step={5}
-                    disabled={node.is_deleted}
-                    value={node.confidence}
-                    onChange={(e) => onChangeConfidence(node.node_key, Number(e.target.value))}
-                  />
-                </div>
 
                 <div className="node-actions-row">
                   {!node.is_deleted && !isEditing && (

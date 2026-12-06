@@ -82,14 +82,14 @@ test('sessionStore: default opt-out, R16 version/source bumping, and strict allo
   ];
 
   const effective = computeEffectiveNodes(serverNodes, {
-    n_core_1: { editedLabel: '希望对齐下季度核心目标与评估标准', stagedConfidence: 90 },
+    n_core_1: { editedLabel: '希望对齐下季度核心目标与评估标准' },
   });
 
   assert.equal(effective[0]!.label, '希望对齐下季度核心目标与评估标准');
   assert.equal(effective[0]!.source, 'user_edit');
   assert.equal(effective[0]!.version, 2);
   assert.equal(effective[0]!.status, 'edited');
-  assert.equal(effective[0]!.confidence, 90);
+  assert.equal(effective[0]!.confidence, 80);
   assert.equal(countLockedNodes(effective), 1);
 
   // Default opt-out: empty selection map -> ALL share_approved === false
