@@ -11,20 +11,26 @@
   "workspaces": [
     "packages/*",
     "server",
-    "web"
+    "web",
+    "app"
   ],
   "scripts": {
     "build": "npm run build --workspaces --if-present",
     "build:server": "npm run build --workspace=@iceberg/agent-core && npm run build --workspace=@iceberg/server",
     "build:web": "npm run build --workspace=@iceberg/web",
+    "build:app": "npm run build --workspace=@iceberg/app",
     "build:evals": "tsc -p evals/tsconfig.json",
     "typecheck": "npm run build && npm run typecheck --workspaces --if-present && tsc -p evals/tsconfig.json --noEmit",
     "test": "npm run test --workspaces --if-present",
     "test:core": "npm test --workspace=@iceberg/agent-core",
     "test:server": "npm run build --workspace=@iceberg/agent-core && npm test --workspace=@iceberg/server",
     "test:web": "npm test --workspace=@iceberg/web",
+    "test:app": "npm test --workspace=@iceberg/app",
     "test:e2e": "playwright test",
     "test:evals": "npm run build && npm run build:evals && node --test evals/dist/*.test.js",
+    "sync:web": "npm run build:web && node app/scripts/sync-web.mjs",
+    "verify:manifest": "node app/scripts/verify-android-manifest.mjs",
+    "verify": "npm run typecheck && npm test && npm run test:evals && npm run build:web && node app/scripts/sync-web.mjs && node app/scripts/sync-web.mjs --verify && node app/scripts/verify-android-manifest.mjs",
     "start:server": "npm run start --workspace=@iceberg/server",
     "eval:mock": "npm run build && npm run build:evals && node evals/dist/run-evals.js --mode mock",
     "eval": "npm run build && npm run build:evals && node evals/dist/run-evals.js --mode real",
