@@ -13,6 +13,7 @@ import {
   computeEffectiveNodes,
   countLockedNodes,
   parseKnownHintList,
+  validateKnownHintList,
 } from '../src/state/sessionStore.js';
 import {
   extractShortLinkTokenFromLocation,
@@ -243,4 +244,67 @@ test('RespondentApiClient: enforces empty body on redeem/escape/withdraw, redact
       return true;
     },
   );
+
+  // 6. Out-of-range known_names (>50 items or >80 chars) rejected explicitly without echoing input
+  const callCountBeforeHintCheck = recordedCalls.length;
+  const fiftyOneNames = Array.from({ length: 51 }, (_, i) => `敏感姓名_${i + 1}`);
+  const overlongSecretName = `机密长姓名_${'甲'.repeat(85)}`;
+
+  const uiCountCheck = validateKnownHintList(fiftyOneNames.join(','), '补充人名');
+  assert.equal(uiCountCheck.ok, false);
+  if (!uiCountCheck.ok) {
+    assert.match(uiCountCheck.message, /50/);
+    assert.ok(!uiCountCheck.message.includes('敏感姓名_51'));
+  }
+
+  const uiLenCheck = validateKnownHintList(overlongSecretName, '补充人名');
+  assert.equal(uiLenCheck.ok, false);
+  if (!uiLenCheck.ok) {
+    assert.match(uiLenCheck.message, /80/);
+    assert.ok(!uiLenCheck.message.includes('机密长姓名'));
+  }
+
+  await assert.rejects(
+    () =>
+      client.previewApproval('ses_1', 'ics_tok', {
+        node_decisions: [],
+        known_names: fiftyOneNames,
+      }),
+    (err: unknown) => {
+      assert.ok(err instanceof RespondentApiError);
+      assert.equal(err.kind, 'invalid_request');
+      assert.equal(err.status, 400);
+      assert.ok(!err.message.includes('敏感姓名_51'));
+      return true;
+    },
+  );
+
+  await assert.rejects(
+    () =>
+      client.previewApproval('ses_1', 'ics_tok', {
+        node_decisions: [],
+        known_names: [overlongSecretName],
+      }),
+    (err: unknown) => {
+      assert.ok(err instanceof RespondentApiError);
+      assert.equal(err.kind, 'invalid_request');
+      assert.equal(err.status, 400);
+      assert.ok(!err.message.includes('机密长姓名'));
+      return true;
+    },
+  );
+  assert.equal(recordedCalls.length, callCountBeforeHintCheck);
+
+  // 7. Aborted signal throws kind === 'aborted' without hitting network
+  const preAborted = new AbortController();
+  preAborted.abort();
+  await assert.rejects(
+    () => client.submitTurn('ses_1', 'ics_tok', '测试取消', preAborted.signal),
+    (err: unknown) => {
+      assert.ok(err instanceof RespondentApiError);
+      assert.equal(err.kind, 'aborted');
+      return true;
+    },
+  );
+  assert.equal(recordedCalls.length, callCountBeforeHintCheck);
 });

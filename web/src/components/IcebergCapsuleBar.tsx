@@ -32,7 +32,7 @@ export function IcebergCapsuleBar({
   onOpenSettings,
 }: IcebergCapsuleBarProps) {
   const clampedDepth = Math.max(1, Math.min(6, derivedDepth));
-  const showEscape = phase !== 'completed' && phase !== 'crisis_halted' && !sessionExpired;
+  const showEscape = phase !== 'completed' && phase !== 'crisis_halted';
   const showQuickWithdraw = approvalStatus === 'approved' && !sessionExpired && phase !== 'crisis_halted';
 
   return (
@@ -65,10 +65,10 @@ export function IcebergCapsuleBar({
             type="button"
             className="btn btn--escape"
             data-testid="escape-button"
-            disabled={isEscaping}
+            disabled={isEscaping || sessionExpired}
             onClick={onEscape}
           >
-            {isEscaping ? '整理中…' : '直接出简报'}
+            {isEscaping ? '整理中…' : sessionExpired ? '会话已过期' : '直接出简报'}
           </button>
         )}
 

@@ -1,7 +1,44 @@
+import { symlinkSync, unlinkSync } from 'node:fs';
+import { request as rawHttpRequest } from 'node:http';
+import { resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { expect, test } from '@playwright/test';
 
-const APP_BASE = `http://127.0.0.1:${process.env.E2E_APP_PORT || 4177}`;
+const __dirname = fileURLToPath(new URL('.', import.meta.url));
+const DIST_DIR = resolve(__dirname, '../dist');
+const APP_PORT = Number(process.env.E2E_APP_PORT || 4177);
+const APP_BASE = `http://127.0.0.1:${APP_PORT}`;
 const CONTROL_BASE = `http://127.0.0.1:${process.env.E2E_CONTROL_PORT || 4178}`;
+
+function sendRawGet(rawPath: string): Promise<{
+  status: number;
+  headers: Record<string, string | string[] | undefined>;
+  body: string;
+}> {
+  return new Promise((resolvePromise, rejectPromise) => {
+    const req = rawHttpRequest(
+      {
+        host: '127.0.0.1',
+        port: APP_PORT,
+        method: 'GET',
+        path: rawPath,
+      },
+      (res) => {
+        const chunks: Buffer[] = [];
+        res.on('data', (c: Buffer) => chunks.push(c));
+        res.on('end', () => {
+          resolvePromise({
+            status: res.statusCode ?? 0,
+            headers: res.headers,
+            body: Buffer.concat(chunks).toString('utf8'),
+          });
+        });
+      },
+    );
+    req.on('error', rejectPromise);
+    req.end();
+  });
+}
 
 interface SeededProbe {
   initiator_id: string;
@@ -655,9 +692,9 @@ test.describe('Step 4a Respondent Web E2E Critical Paths & Security Invariants',
     await page.getByTestId('submit-approval-button').click();
     await expect(page.getByTestId('approved-brief-section')).toBeVisible();
 
-    // Memory-only PII hint inputs MUST be wiped immediately after submit (§5.2)
-    await expect(page.getByTestId('known-names-input')).toHaveValue('');
-    await expect(page.getByTestId('known-companies-input')).toHaveValue('');
+    // Approved state hides edit/PII inputs; verify initiator brief first
+    await expect(page.getByTestId('known-names-input')).toHaveCount(0);
+    await expect(page.getByTestId('known-companies-input')).toHaveCount(0);
 
     // Verify initiator brief contains zero side-channel metadata (no node_key, version, source, hidden count)
     const initiatorBrief = await fetchInitiatorBrief(seeded.probe_id, seeded.initiator_api_key);
@@ -678,5 +715,334 @@ test.describe('Step 4a Respondent Web E2E Critical Paths & Security Invariants',
     const serialized = JSON.stringify(brief);
     expect(serialized).not.toContain('林远舟');
     expect(serialized).not.toContain('星海数科');
+
+    // After withdrawing back to unapproved, memory-only PII hint inputs MUST be empty (§5.2)
+    await page.getByTestId('withdraw-approval-button').click();
+    await page.locator('details.pii-hints-box summary').click();
+    await expect(page.getByTestId('known-names-input')).toHaveValue('');
+    await expect(page.getByTestId('known-companies-input')).toHaveValue('');
+  });
+
+  // ==========================================================================
+  // PR #9 Copilot Review Rework Tests (#11–#15)
+  // ==========================================================================
+
+  test('11. [PR #9 缺陷 1] 生产静态服务器下发 frame-ancestors none / X-Frame-Options DENY / no-store，并拦截路径穿越与符号链接逃逸', async () => {
+    // 1. HTML entry & SPA short-link route response headers
+    for (const entryPath of ['/', '/s/sl_header_probe_check']) {
+      const res = await sendRawGet(entryPath);
+      expect(res.status).toBe(200);
+      const csp = String(res.headers['content-security-policy'] ?? '');
+      expect(csp).toContain("default-src 'self'");
+      expect(csp).toContain("connect-src 'self'");
+      expect(csp).toContain("frame-ancestors 'none'");
+      expect(res.headers['x-frame-options']).toBe('DENY');
+      expect(String(res.headers['cache-control'] ?? '')).toContain('no-store');
+    }
+
+    // 2. API route also carries clickjacking & no-store headers
+    const healthRes = await sendRawGet('/health');
+    expect(healthRes.status).toBe(200);
+    expect(String(healthRes.headers['content-security-policy'] ?? '')).toContain(
+      "frame-ancestors 'none'",
+    );
+    expect(healthRes.headers['x-frame-options']).toBe('DENY');
+    expect(String(healthRes.headers['cache-control'] ?? '')).toContain('no-store');
+
+    // 3. Raw path traversal vectors MUST return 400/404 and NEVER leak /etc/passwd
+    const traversalPaths = [
+      '/../../etc/passwd',
+      '/%2e%2e%2f',
+      '/%2e%2e%2f%2e%2e%2fetc%2fpasswd',
+      '//etc/passwd',
+      '/etc/passwd',
+    ];
+    for (const attackPath of traversalPaths) {
+      const res = await sendRawGet(attackPath);
+      expect([400, 404]).toContain(res.status);
+      expect(res.headers['x-frame-options']).toBe('DENY');
+      expect(String(res.headers['content-security-policy'] ?? '')).toContain(
+        "frame-ancestors 'none'",
+      );
+      expect(res.body).not.toContain('root:x:');
+    }
+
+    // 4. Symlink escape inside dist/ pointing outside dist/ MUST be rejected (404)
+    const symlinkPath = resolve(DIST_DIR, '__e2e_symlink_escape.txt');
+    try {
+      symlinkSync('/etc/passwd', symlinkPath);
+      const symRes = await sendRawGet('/__e2e_symlink_escape.txt');
+      expect([400, 404]).toContain(symRes.status);
+      expect(symRes.body).not.toContain('root:x:');
+    } finally {
+      try {
+        unlinkSync(symlinkPath);
+      } catch {
+        // Ignore cleanup if not created
+      }
+    }
+  });
+
+  test('12. [PR #9 缺陷 2] 异步返回会话代际隔离：在途 submitTurn 返回前清除退出并兑换新短链，旧会话消息/气泡/洞察/核准绝不串入新会话', async ({
+    page,
+  }) => {
+    const sessionA = await seedProbe({
+      topic: '旧会话主题_SESSION_A',
+      max_turns: 1,
+    });
+    const sessionB = await seedProbe({
+      topic: '新会话独立主题_SESSION_B',
+      max_turns: 4,
+    });
+
+    await page.goto(`/s/${sessionA.short_link_token}`);
+    await expect(page.getByTestId('probe-topic')).toHaveText('旧会话主题_SESSION_A');
+
+    // Kick off a slow 850ms turn on Session A (max_turns=1 would normally converge & emit deliverables)
+    const slowTurnRequestSent = page.waitForRequest(
+      (req) => req.url().endsWith('/turns') && req.method() === 'POST',
+    );
+    await page.getByTestId('turn-input').fill('[SLOW_SESSION_A_CASE] 旧会话在途消息');
+    await page.getByTestId('send-turn-button').click();
+    await slowTurnRequestSent;
+
+    // Immediately Clear & Exit while Session A's turn is still in flight, then redeem Session B
+    await page.getByTestId('settings-button').click();
+    await page.getByTestId('clear-and-exit-button').click();
+    await expect(page.getByTestId('landing-view')).toBeVisible();
+
+    await page.getByTestId('manual-link-input').fill(sessionB.short_link_token);
+    await page.getByTestId('manual-redeem-button').click();
+    await expect(page.getByTestId('probe-topic')).toHaveText('新会话独立主题_SESSION_B');
+
+    // Wait well past the 850ms server completion window of Session A
+    await page.waitForTimeout(1200);
+
+    // Session B must remain cleanly in exploring dialogue state with ZERO Session A contamination
+    await expect(page.getByTestId('probe-topic')).toHaveText('新会话独立主题_SESSION_B');
+    await expect(page.getByTestId('escape-button')).toBeVisible();
+    await expect(page.getByTestId('escape-button')).toBeEnabled();
+    await expect(page.getByTestId('candidate-chip')).toHaveCount(0);
+
+    const dialogueDom = await page.content();
+    expect(dialogueDom).not.toContain('OLD_SESSION_CANARY');
+    expect(dialogueDom).not.toContain('旧会话在途消息');
+    expect(dialogueDom).not.toContain('旧会话主题_SESSION_A');
+
+    // Check Insight & Approval tabs in Session B -> zero Session A deliverables or nodes
+    await page.getByTestId('tab-insight').click();
+    await expect(page.getByTestId('self-insight-empty')).toBeVisible();
+
+    await page.getByTestId('tab-approval').click();
+    await expect(page.getByTestId('approval-empty-nodes')).toBeVisible();
+    expect(await page.content()).not.toContain('OLD_SESSION_CANARY');
+  });
+
+  test('13. [PR #9 缺陷 3] PII 补充提示词显式校验：输入 51 个人名或 81 字超长人名时禁用预览按钮、显示错误且零请求发出，绝不静默截断', async ({
+    page,
+  }) => {
+    const seeded = await seedProbe({ max_turns: 3 });
+    await page.goto(`/s/${seeded.short_link_token}`);
+    await page.getByTestId('turn-input').fill('想梳理一下项目沟通重点。');
+    await page.getByTestId('send-turn-button').click();
+    await expect(page.getByTestId('candidate-chip').first()).toBeVisible();
+
+    await page.getByTestId('tab-approval').click();
+    await page.locator('details.pii-hints-box summary').click();
+
+    let previewRequests = 0;
+    page.on('request', (req) => {
+      if (req.url().endsWith('/approval/preview')) {
+        previewRequests += 1;
+      }
+    });
+
+    // Case A: 51 names (with empty entries ignored) -> error shown, preview button disabled, 0 requests
+    const fiftyOneNames = Array.from({ length: 51 }, (_, idx) => `测试人名_${idx + 1}`).join(
+      ', , ',
+    );
+    await page.getByTestId('known-names-input').fill(fiftyOneNames);
+    await expect(page.getByTestId('known-names-counter')).toContainText('已识别 51 / 50 个有效人名');
+    await expect(page.getByTestId('known-names-error')).toBeVisible();
+    await expect(page.getByTestId('known-names-error')).toContainText('50');
+    await expect(page.getByTestId('known-names-error')).not.toContainText('测试人名_51');
+    await expect(page.getByTestId('preview-approval-button')).toBeDisabled();
+    expect(previewRequests).toBe(0);
+
+    // Deleting 1 tag via UI brings count to 50 -> error clears & preview button re-enables
+    await page.getByTestId('known-names-tags').locator('button').last().click();
+    await expect(page.getByTestId('known-names-counter')).toContainText('已识别 50 / 50 个有效人名');
+    await expect(page.getByTestId('known-names-error')).toHaveCount(0);
+    await expect(page.getByTestId('preview-approval-button')).toBeEnabled();
+
+    // Case B: Single 81-character name -> error shown, preview button disabled, 0 requests
+    const eightyOneCharName = '赵'.repeat(81);
+    await page.getByTestId('known-names-input').fill(eightyOneCharName);
+    await expect(page.getByTestId('known-names-error')).toBeVisible();
+    await expect(page.getByTestId('known-names-error')).toContainText('80');
+    await expect(page.getByTestId('known-names-error')).not.toContainText(eightyOneCharName);
+    await expect(page.getByTestId('preview-approval-button')).toBeDisabled();
+    expect(previewRequests).toBe(0);
+
+    // Clear names, verify known_companies enforces identical 51-item and 81-char rules
+    await page.getByTestId('known-names-input').fill('');
+    await expect(page.getByTestId('known-names-error')).toHaveCount(0);
+
+    const fiftyOneCompanies = Array.from({ length: 51 }, (_, idx) => `机构_${idx + 1}`).join(',');
+    await page.getByTestId('known-companies-input').fill(fiftyOneCompanies);
+    await expect(page.getByTestId('known-companies-error')).toBeVisible();
+    await expect(page.getByTestId('known-companies-error')).toContainText('50');
+    await expect(page.getByTestId('preview-approval-button')).toBeDisabled();
+
+    const eightyOneCharCompany = '企'.repeat(81);
+    await page.getByTestId('known-companies-input').fill(eightyOneCharCompany);
+    await expect(page.getByTestId('known-companies-error')).toBeVisible();
+    await expect(page.getByTestId('known-companies-error')).toContainText('80');
+    await expect(page.getByTestId('known-companies-error')).not.toContainText(eightyOneCharCompany);
+    await expect(page.getByTestId('preview-approval-button')).toBeDisabled();
+    expect(previewRequests).toBe(0);
+  });
+
+  test('14. [PR #9 缺陷 4] 已核准态防误覆盖：核准后切 tab 往返 -> 隐藏预览/提交/勾选控件，保留原简报并提示先撤回，撤回后才恢复逐节点勾选', async ({
+    page,
+  }) => {
+    const seeded = await seedProbe({ max_turns: 3 });
+    await page.goto(`/s/${seeded.short_link_token}`);
+    await page.getByTestId('turn-input').fill('希望明确下阶段核心交付边界。');
+    await page.getByTestId('send-turn-button').click();
+    await expect(page.getByTestId('candidate-chip').first()).toBeVisible();
+
+    await page.getByTestId('tab-approval').click();
+    const coreCheckbox = page
+      .locator('[data-testid="approval-node-item"][data-node-type="core_B"] input[type="checkbox"]')
+      .first();
+    await coreCheckbox.check();
+
+    await page.getByTestId('preview-approval-button').click();
+    await expect(page.getByTestId('wysiwyg-preview')).toBeVisible();
+    await page.getByTestId('explicit-consent-checkbox').check();
+    await page.getByTestId('submit-approval-button').click();
+
+    await expect(page.getByTestId('approved-brief-section')).toBeVisible();
+    const originalApprovedMarkdown = await page
+      .getByTestId('approved-brief-markdown')
+      .textContent();
+    expect(originalApprovedMarkdown).toContain('希望明确本阶段核心目标边界与资源取舍标准');
+
+    // Switch away to Dialogue & Insight tabs (unmounts ApprovalShareView), then return to Approval tab
+    await page.getByTestId('tab-dialogue').click();
+    await expect(page.getByTestId('dialogue-view')).toBeVisible();
+    await page.getByTestId('tab-insight').click();
+    await page.getByTestId('tab-approval').click();
+
+    // Wait for GET /approval refresh and verify all 4 required invariants:
+    await expect(page.getByTestId('approved-brief-section')).toBeVisible();
+    // ① Preview & Submit buttons MUST NOT be rendered
+    await expect(page.getByTestId('preview-approval-button')).toHaveCount(0);
+    await expect(page.getByTestId('submit-approval-button')).toHaveCount(0);
+    // ② Original approved_brief is preserved + explicit instruction to withdraw first
+    await expect(page.getByTestId('approved-brief-markdown')).toHaveText(
+      originalApprovedMarkdown!,
+    );
+    await expect(page.getByTestId('approved-readonly-notice')).toContainText(
+      '已核准的简报如需修改，请先撤回核准。',
+    );
+    // ③ Zero "全选" button and zero node/consent checkboxes that could overwrite the published brief
+    await expect(page.getByRole('button', { name: '全选' })).toHaveCount(0);
+    await expect(page.getByTestId('approval-node-list')).toHaveCount(0);
+    await expect(page.locator('[data-testid^="node-checkbox-"]')).toHaveCount(0);
+    await expect(page.getByTestId('explicit-consent-checkbox')).toHaveCount(0);
+
+    // Verify server brief is still intact
+    const stillPublished = await fetchInitiatorBrief(seeded.probe_id, seeded.initiator_api_key);
+    expect(stillPublished.status).toBe(200);
+    expect((stillPublished.body.brief as { core_demands: unknown[] }).core_demands).toHaveLength(1);
+
+    // ④ Only AFTER clicking Withdraw does the per-node opt-in selection UI reappear (default unchecked)
+    await page.getByTestId('withdraw-approval-button').click();
+    await expect(page.getByTestId('approved-brief-section')).toHaveCount(0);
+    await expect(page.getByTestId('approval-node-list')).toBeVisible();
+    await expect(page.getByTestId('preview-approval-button')).toBeVisible();
+    const checkboxesAfterWithdraw = page.locator('[data-testid^="node-checkbox-"]');
+    const cbCount = await checkboxesAfterWithdraw.count();
+    expect(cbCount).toBeGreaterThan(0);
+    for (let i = 0; i < cbCount; i += 1) {
+      await expect(checkboxesAfterWithdraw.nth(i)).not.toBeChecked();
+    }
+  });
+
+  test('15. [PR #9 缺陷 5] 逃生阀遇到 410 session_expired：进入只读关闭态、逃生按钮与输入框禁用、sessionExpired=true 且保留返回的 deliverables', async ({
+    page,
+  }) => {
+    const seeded = await seedProbe({ max_turns: 5 });
+    await page.goto(`/s/${seeded.short_link_token}`);
+    await expect(page.getByTestId('respondent-session-shell')).toHaveAttribute(
+      'data-session-expired',
+      'false',
+    );
+
+    await page.getByTestId('turn-input').fill('先聊一轮背景信息。');
+    await page.getByTestId('send-turn-button').click();
+    await expect(page.getByTestId('candidate-chip').first()).toBeVisible();
+
+    // Simulate session expiration (410) carrying preserved deliverables when respondent clicks Escape
+    await page.route('**/api/sessions/*/escape', async (route) => {
+      await route.fulfill({
+        status: 410,
+        contentType: 'application/json; charset=utf-8',
+        body: JSON.stringify({
+          error: 'session_expired',
+          message: '本次梳理会话已到有效期，已停止继续操作。',
+          convergence_status: 'unconverged_budget_exhausted',
+          deliverables: {
+            self_insight_card: {
+              surface_A: ['过期前已记录的表层诉求_EXP_A'],
+              protective_shell: [],
+              assumptions: ['过期前已记录的隐含假设_EXP_AS'],
+              core_B: [
+                {
+                  label: '过期前阶段性核心诉求线索_EXP_B',
+                  confidence: 65,
+                  status: 'draft',
+                },
+              ],
+              convergence_status: 'unconverged_budget_exhausted',
+              disclaimer: '本工具仅用于会前沟通准备与核心诉求梳理，不属于医疗器械、心理诊断或临床心理治疗服务。',
+            },
+            brief_preview: {
+              convergence_status: 'unconverged_budget_exhausted',
+              low_confidence_warning: true,
+              unconverged_notice: '未触底收敛：会话到期自动收口。',
+              markdown: '# 会前简报预览（到期保留）',
+              disclaimer: '本工具仅用于会前沟通准备与核心诉求梳理，不属于医疗器械、心理诊断或临床心理治疗服务。',
+            },
+          },
+        }),
+      });
+    });
+
+    await page.getByTestId('escape-button').click();
+
+    // Assert sessionExpired=true, read-only closure state, disabled escape button & disabled input
+    await expect(page.getByTestId('respondent-session-shell')).toHaveAttribute(
+      'data-session-expired',
+      'true',
+    );
+    await expect(page.getByTestId('closure-card')).toBeVisible();
+    await expect(page.getByTestId('closure-card')).toContainText('本次会话已到有效期');
+    await expect(page.getByTestId('escape-button')).toBeDisabled();
+    await expect(page.getByTestId('turn-input')).toBeDisabled();
+    await expect(page.getByTestId('send-turn-button')).toBeDisabled();
+    await expect(page.getByTestId('candidate-chip')).toHaveCount(0);
+
+    // Preserved deliverables from 410 response MUST remain accessible on Self-Insight Card
+    await page.getByTestId('goto-insight-button').click();
+    await expect(page.getByTestId('self-insight-card')).toBeVisible();
+    await expect(page.getByTestId('insight-surface-a')).toContainText(
+      '过期前已记录的表层诉求_EXP_A',
+    );
+    await expect(page.getByTestId('insight-core-b')).toContainText(
+      '过期前阶段性核心诉求线索_EXP_B',
+    );
   });
 });

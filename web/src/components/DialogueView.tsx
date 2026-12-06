@@ -206,9 +206,9 @@ export function DialogueView({
         </div>
       )}
 
-      {!isCompleted && !sessionExpired && (
+      {!isCompleted && (
         <div className="composer-dock">
-          {candidateChips.length > 0 && (
+          {!sessionExpired && candidateChips.length > 0 && (
             <div className="chips-row" aria-label="免打字视角气泡" data-testid="candidate-chips">
               {candidateChips.map((chip) => (
                 <button
@@ -235,9 +235,14 @@ export function DialogueView({
               className="composer-textarea"
               rows={3}
               maxLength={MAX_TURN_TEXT_CHARS}
-              placeholder="直接说说你现在的想法，也支持语音转文字倾倒长段口语…"
+              placeholder={
+                sessionExpired
+                  ? '本次会话已过期，当前处于只读状态'
+                  : '直接说说你现在的想法，也支持语音转文字倾倒长段口语…'
+              }
               value={draft}
-              disabled={isSending}
+              disabled={isSending || sessionExpired}
+              readOnly={sessionExpired}
               onChange={(e) => setDraft(e.target.value)}
               onKeyDown={handleKeyDown}
             />

@@ -1,6 +1,8 @@
 import { useEffect, useMemo, useState } from 'react';
 import {
   MAX_EDITED_LABEL_CHARS,
+  MAX_KNOWN_ITEM_CHARS,
+  MAX_KNOWN_LIST_ITEMS,
   NON_MEDICAL_DISCLAIMER,
   type ApprovedBriefPayload,
   type ApprovalPreviewInput,
@@ -14,7 +16,7 @@ import {
   NODE_STATUS_LABELS,
   NODE_TYPE_LABELS,
   buildNodeDecisions,
-  parseKnownHintList,
+  validateKnownHintList,
   type EffectiveNodeView,
 } from '../state/sessionStore.js';
 
@@ -39,6 +41,7 @@ interface ApprovalShareViewProps {
     | {
         ok: false;
         kind:
+          | 'aborted'
           | 'approval_conflict'
           | 'pii_review_required'
           | 'workplace_double_confirm_required'
@@ -141,6 +144,16 @@ export function ApprovalShareView({
     [effectiveNodes, selectedShareMap],
   );
 
+  const namesValidation = useMemo(
+    () => validateKnownHintList(knownNamesRaw, '补充人名'),
+    [knownNamesRaw],
+  );
+  const companiesValidation = useMemo(
+    () => validateKnownHintList(knownCompaniesRaw, '补充公司/机构名'),
+    [knownCompaniesRaw],
+  );
+  const hasPiiHintError = !namesValidation.ok || !companiesValidation.ok;
+
   const selectedCount = decisions.filter((d) => d.share_approved).length;
 
   const markPreviewStale = () => {
@@ -150,6 +163,18 @@ export function ApprovalShareView({
     setExplicitConsent(false);
     setConfirmPiiRedactions(false);
     setWorkplaceDoubleConfirm(false);
+  };
+
+  const handleRemoveNameHintAt = (index: number) => {
+    const nextItems = namesValidation.items.filter((_, idx) => idx !== index);
+    setKnownNamesRaw(nextItems.join(', '));
+    markPreviewStale();
+  };
+
+  const handleRemoveCompanyHintAt = (index: number) => {
+    const nextItems = companiesValidation.items.filter((_, idx) => idx !== index);
+    setKnownCompaniesRaw(nextItems.join(', '));
+    markPreviewStale();
   };
 
   const handleToggleNodeShare = (nodeKey: string, checked: boolean) => {
@@ -175,6 +200,14 @@ export function ApprovalShareView({
   };
 
   const handlePreviewClick = async () => {
+    if (hasPiiHintError) {
+      setErrorMessage(
+        (!namesValidation.ok ? namesValidation.message : companiesValidation.message) ??
+          '请先修正超限的补充脱敏词条。',
+      );
+      return;
+    }
+
     setErrorMessage(null);
     setStatusMessage(null);
     setConflictBanner(null);
@@ -182,8 +215,8 @@ export function ApprovalShareView({
     setIsPreviewing(true);
 
     try {
-      const knownNames = parseKnownHintList(knownNamesRaw);
-      const knownCompanies = parseKnownHintList(knownCompaniesRaw);
+      const knownNames = namesValidation.items;
+      const knownCompanies = companiesValidation.items;
       const outcome = await onRequestPreview({
         node_decisions: decisions,
         ...(knownNames.length > 0 ? { known_names: knownNames } : {}),
@@ -213,6 +246,13 @@ export function ApprovalShareView({
   };
 
   const handleSubmitClick = async () => {
+    if (hasPiiHintError) {
+      setErrorMessage(
+        (!namesValidation.ok ? namesValidation.message : companiesValidation.message) ??
+          '请先修正超限的补充脱敏词条。',
+      );
+      return;
+    }
     if (!previewResponse || previewDirty || boundStateVersion === null) {
       setErrorMessage('请先生成最新的脱敏预览，确认无误后再提交。');
       return;
@@ -240,8 +280,8 @@ export function ApprovalShareView({
     setIsSubmitting(true);
 
     try {
-      const knownNames = parseKnownHintList(knownNamesRaw);
-      const knownCompanies = parseKnownHintList(knownCompaniesRaw);
+      const knownNames = namesValidation.items;
+      const knownCompanies = companiesValidation.items;
       const result = await onSubmitApproval({
         node_decisions: decisions,
         explicit_consent: true,
@@ -256,6 +296,7 @@ export function ApprovalShareView({
         // Immediately destroy memory-only PII hint inputs on submission (§5.2).
         setKnownNamesRaw('');
         setKnownCompaniesRaw('');
+        setSelectedShareMap({});
         setPreviewResponse(null);
         setBoundStateVersion(null);
         setPreviewDirty(false);
@@ -266,6 +307,10 @@ export function ApprovalShareView({
         setPiiFindings([]);
         setGuardrailViolations([]);
         setStatusMessage('已核准并回传脱敏简报。会话有效期内你可随时点击「撤回核准」。');
+        return;
+      }
+
+      if (result.kind === 'aborted') {
         return;
       }
 
@@ -285,7 +330,6 @@ export function ApprovalShareView({
       }
 
       if (result.kind === 'pii_review_required' && result.piiPreview) {
-        // Update bound snapshot version from 422 response and display exact server redacted preview.
         setPiiReviewRequired(true);
         setPiiFindings(result.piiFindings ?? []);
         setConfirmPiiRedactions(false);
@@ -328,6 +372,7 @@ export function ApprovalShareView({
   const handleWithdrawClick = async () => {
     setErrorMessage(null);
     setStatusMessage(null);
+    setCopyFeedback(null);
     setIsWithdrawing(true);
     try {
       const outcome = await onWithdrawApproval();
@@ -402,9 +447,11 @@ export function ApprovalShareView({
   const compliance = approvalState.compliance_notice;
 
   const canSubmit =
+    !isApproved &&
     !sessionExpired &&
     !isSubmitting &&
     !isPreviewing &&
+    !hasPiiHintError &&
     previewResponse !== null &&
     !previewDirty &&
     boundStateVersion !== null &&
@@ -413,65 +460,136 @@ export function ApprovalShareView({
     (!workplaceRequired || workplaceDoubleConfirm) &&
     (!piiReviewRequired || confirmPiiRedactions);
 
-  return (
-    <section className="approval-shell" data-testid="approval-share-view">
-      {/* Status / Delivered Banner with always-reachable Withdraw button */}
-      {isApproved && approvalState.approved_brief && (
+  // PR #9 Review Defect #4: When `approval_status === 'approved'`, strictly block re-approval /
+  // preview / overwrite controls! Only display `approved_brief` and the withdrawal entry.
+  if (isApproved) {
+    return (
+      <section className="approval-shell" data-testid="approval-share-view">
         <div className="panel-card panel-card--approved" data-testid="approved-brief-section">
           <div className="section-header-row">
             <div>
               <span className="status-pill status-pill--ok" data-testid="approval-status-badge">
                 已核准回传 (approved)
               </span>
-              <h2 className="section-title">已回传的脱敏简报</h2>
+              <h1 className="section-title">已回传的脱敏简报</h1>
             </div>
-            {!sessionExpired && (
-              <button
-                type="button"
-                className="btn btn--danger"
-                data-testid="withdraw-approval-button"
-                disabled={isWithdrawing}
-                onClick={() => void handleWithdrawClick()}
-              >
-                {isWithdrawing ? '撤回中…' : '撤回核准'}
-              </button>
-            )}
+            <div className="top-bar-actions">
+              <span className="meta-badge" data-testid="approval-state-version">
+                状态版本 v{approvalState.state_version} · {approvalState.approval_status}
+              </span>
+              {!sessionExpired && (
+                <button
+                  type="button"
+                  className="btn btn--danger"
+                  data-testid="withdraw-approval-button"
+                  disabled={isWithdrawing}
+                  onClick={() => void handleWithdrawClick()}
+                >
+                  {isWithdrawing ? '撤回中…' : '撤回核准'}
+                </button>
+              )}
+            </div>
           </div>
+
+          <div
+            className="notice-banner notice-banner--warning"
+            role="status"
+            data-testid="approved-readonly-notice"
+          >
+            <strong>只读保护：</strong>已核准的简报如需修改，请先撤回核准。
+          </div>
+
+          {statusMessage && (
+            <div
+              className="status-panel status-panel--success"
+              role="status"
+              data-testid="approval-status-message"
+            >
+              {statusMessage}
+            </div>
+          )}
+
+          {errorMessage && (
+            <div
+              className="status-panel status-panel--error"
+              role="alert"
+              data-testid="approval-error-message"
+            >
+              {errorMessage}
+            </div>
+          )}
 
           <p className="muted-text">
-            以下为你本人核准并回传给发起人的最终版本。原始对话从未回传；会话有效期内你可随时点击上方「撤回核准」立即撤销发起人可见性。
+            以下为你本人核准并回传给发起人的最终版本。原始对话从未回传；会话有效期内你可随时点击「撤回核准」立即撤销发起人可见性并重新选择节点。
           </p>
 
-          <pre className="markdown-preview" data-testid="approved-brief-markdown">
-            {approvalState.approved_brief.markdown}
-          </pre>
+          {approvalState.approved_brief && (
+            <>
+              <pre className="markdown-preview" data-testid="approved-brief-markdown">
+                {approvalState.approved_brief.markdown}
+              </pre>
 
-          <div className="panel-actions">
-            <button
-              type="button"
-              className="btn btn--secondary"
-              data-testid="copy-approved-brief-button"
-              onClick={() => void handleCopyApprovedBrief(approvalState.approved_brief!)}
-            >
-              一键复制已核准简报
-            </button>
-            <button
-              type="button"
-              className="btn btn--secondary"
-              data-testid="save-approved-brief-button"
-              onClick={() => handleDownloadApprovedBrief(approvalState.approved_brief!)}
-            >
-              本地保存简报 (.md)
-            </button>
-          </div>
+              <div className="panel-actions">
+                <button
+                  type="button"
+                  className="btn btn--secondary"
+                  data-testid="copy-approved-brief-button"
+                  onClick={() => void handleCopyApprovedBrief(approvalState.approved_brief!)}
+                >
+                  一键复制已核准简报
+                </button>
+                <button
+                  type="button"
+                  className="btn btn--secondary"
+                  data-testid="save-approved-brief-button"
+                  onClick={() => handleDownloadApprovedBrief(approvalState.approved_brief!)}
+                >
+                  本地保存简报 (.md)
+                </button>
+              </div>
+            </>
+          )}
+
           {copyFeedback && (
             <p className="field-hint" role="status" data-testid="copy-feedback">
               {copyFeedback}
             </p>
           )}
-        </div>
-      )}
 
+          <section className="compliance-card" data-testid="approval-compliance-notice">
+            <h3>隐私与合规告知</h3>
+            <ul className="compact-list">
+              <li>
+                原始对话回传：否（原始对话绝不发送给发起人，加密留存{' '}
+                {compliance.history_retention_hours} 小时后清理）
+              </li>
+              <li>已核准简报留存：{compliance.delivery_retention_days} 天（有效期内可随时撤回）</li>
+              <li>同意模式：逐节点显式同意，默认不共享，可随时撤回</li>
+              <li>{compliance.sensitive_info_note}</li>
+              <li>{compliance.cross_border_note}</li>
+              <li data-testid="legal-review-status">
+                法务评审状态：待法务评审确认（<code>{compliance.legal_review_status}</code>
+                ，当前为工程最小闭环说明，未声称已通过法务审查）。
+              </li>
+            </ul>
+            <p className="disclaimer-inline">
+              <strong>非医疗声明：</strong>
+              {NON_MEDICAL_DISCLAIMER}
+            </p>
+          </section>
+
+          <div className="panel-actions">
+            <button type="button" className="btn btn--ghost" onClick={onBackToInsight}>
+              返回自我洞察卡
+            </button>
+          </div>
+        </div>
+      </section>
+    );
+  }
+
+  return (
+    <section className="approval-shell" data-testid="approval-share-view">
       <div className="panel-card">
         <div className="section-header-row">
           <div>
@@ -655,15 +773,15 @@ export function ApprovalShareView({
           </ul>
         )}
 
-        {/* Memory-only PII hint inputs (§5.2) */}
+        {/* Memory-only PII hint inputs with explicit limit validation (§5.2, PR #9 Defect #3) */}
         <details className="pii-hints-box">
           <summary>补充需额外脱敏的人名或机构名（可选，仅内存临时生效）</summary>
           <p className="field-hint">
-            填写的姓名/公司名仅保存在当前页面内存用于本次脱敏替换，提交、撤回或离开页面即刻销毁，绝不写入本地存储。
+            填写的姓名/公司名仅保存在当前页面内存用于本次脱敏替换，提交、撤回或离开页面即刻销毁，绝不写入本地存储。空白项自动忽略，下方标签可逐项查看与删除。
           </p>
           <div className="field-group">
             <label htmlFor="known-names-input" className="field-label">
-              人名（逗号或换行分隔）
+              人名（逗号或换行分隔，最多 {MAX_KNOWN_LIST_ITEMS} 个，每项 ≤{MAX_KNOWN_ITEM_CHARS} 字）
             </label>
             <input
               id="known-names-input"
@@ -678,10 +796,39 @@ export function ApprovalShareView({
                 markPreviewStale();
               }}
             />
+            <div className="field-hint" data-testid="known-names-counter">
+              已识别 {namesValidation.items.length} / {MAX_KNOWN_LIST_ITEMS} 个有效人名
+            </div>
+            {!namesValidation.ok && (
+              <p className="field-error" role="alert" data-testid="known-names-error">
+                {namesValidation.message}
+              </p>
+            )}
+            {namesValidation.items.length > 0 && (
+              <ul className="hint-tag-list" aria-label="已识别的补充人名" data-testid="known-names-tags">
+                {namesValidation.items.map((item, idx) => (
+                  <li
+                    key={`name-${idx}`}
+                    className={`hint-tag ${item.length > MAX_KNOWN_ITEM_CHARS ? 'hint-tag--invalid' : ''}`}
+                  >
+                    <span className="hint-tag-text">{item}</span>
+                    <button
+                      type="button"
+                      className="hint-tag-remove"
+                      aria-label={`删除第 ${idx + 1} 项人名`}
+                      onClick={() => handleRemoveNameHintAt(idx)}
+                    >
+                      ×
+                    </button>
+                  </li>
+                ))}
+              </ul>
+            )}
           </div>
+
           <div className="field-group">
             <label htmlFor="known-companies-input" className="field-label">
-              公司/机构名（逗号或换行分隔）
+              公司/机构名（逗号或换行分隔，最多 {MAX_KNOWN_LIST_ITEMS} 个，每项 ≤{MAX_KNOWN_ITEM_CHARS} 字）
             </label>
             <input
               id="known-companies-input"
@@ -696,6 +843,38 @@ export function ApprovalShareView({
                 markPreviewStale();
               }}
             />
+            <div className="field-hint" data-testid="known-companies-counter">
+              已识别 {companiesValidation.items.length} / {MAX_KNOWN_LIST_ITEMS} 个有效机构名
+            </div>
+            {!companiesValidation.ok && (
+              <p className="field-error" role="alert" data-testid="known-companies-error">
+                {companiesValidation.message}
+              </p>
+            )}
+            {companiesValidation.items.length > 0 && (
+              <ul
+                className="hint-tag-list"
+                aria-label="已识别的补充机构名"
+                data-testid="known-companies-tags"
+              >
+                {companiesValidation.items.map((item, idx) => (
+                  <li
+                    key={`comp-${idx}`}
+                    className={`hint-tag ${item.length > MAX_KNOWN_ITEM_CHARS ? 'hint-tag--invalid' : ''}`}
+                  >
+                    <span className="hint-tag-text">{item}</span>
+                    <button
+                      type="button"
+                      className="hint-tag-remove"
+                      aria-label={`删除第 ${idx + 1} 项机构名`}
+                      onClick={() => handleRemoveCompanyHintAt(idx)}
+                    >
+                      ×
+                    </button>
+                  </li>
+                ))}
+              </ul>
+            )}
           </div>
         </details>
 
@@ -704,7 +883,7 @@ export function ApprovalShareView({
             type="button"
             className="btn btn--secondary btn--full"
             data-testid="preview-approval-button"
-            disabled={isPreviewing || sessionExpired}
+            disabled={isPreviewing || sessionExpired || hasPiiHintError}
             onClick={() => void handlePreviewClick()}
           >
             {isPreviewing
@@ -827,7 +1006,7 @@ export function ApprovalShareView({
                   type="checkbox"
                   data-testid="explicit-consent-checkbox"
                   checked={explicitConsent}
-                  disabled={previewDirty || sessionExpired}
+                  disabled={previewDirty || sessionExpired || hasPiiHintError}
                   onChange={(e) => setExplicitConsent(e.target.checked)}
                 />
                 <span>
@@ -842,7 +1021,7 @@ export function ApprovalShareView({
                     type="checkbox"
                     data-testid="workplace-confirm-checkbox"
                     checked={workplaceDoubleConfirm}
-                    disabled={previewDirty || sessionExpired}
+                    disabled={previewDirty || sessionExpired || hasPiiHintError}
                     onChange={(e) => setWorkplaceDoubleConfirm(e.target.checked)}
                   />
                   <span>
@@ -858,7 +1037,7 @@ export function ApprovalShareView({
                     type="checkbox"
                     data-testid="pii-confirm-checkbox"
                     checked={confirmPiiRedactions}
-                    disabled={previewDirty || sessionExpired}
+                    disabled={previewDirty || sessionExpired || hasPiiHintError}
                     onChange={(e) => setConfirmPiiRedactions(e.target.checked)}
                   />
                   <span>

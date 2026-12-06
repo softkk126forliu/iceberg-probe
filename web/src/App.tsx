@@ -50,10 +50,11 @@ const initialRedeemDedupe = new Map<string, Promise<RedeemShortLinkResponse>>();
 function redeemOnce(
   client: RespondentApiClient,
   token: string,
+  signal?: AbortSignal,
 ): Promise<RedeemShortLinkResponse> {
   const existing = initialRedeemDedupe.get(token);
   if (existing) return existing;
-  const req = client.redeemShortLink(token).finally(() => {
+  const req = client.redeemShortLink(token, signal).finally(() => {
     setTimeout(() => {
       initialRedeemDedupe.delete(token);
     }, 500);
@@ -74,6 +75,34 @@ export function App() {
   // `sessionToken` (`ics_...`) lives strictly in memory ref/state — NEVER in Web Storage or URL (§5.1).
   const sessionTokenRef = useRef<string | null>(null);
   const sessionIdRef = useRef<string | null>(null);
+
+  // PR #9 Review Defect #2: Monotonic session generation + AbortController to prevent stale
+  // in-flight async responses from mutating a cleared or newly redeemed session.
+  const generationRef = useRef<number>(0);
+  const abortControllerRef = useRef<AbortController | null>(null);
+  const [sessionGeneration, setSessionGeneration] = useState(0);
+
+  const rotateSessionGeneration = useCallback((): {
+    generation: number;
+    signal: AbortSignal;
+  } => {
+    if (abortControllerRef.current) {
+      abortControllerRef.current.abort();
+    }
+    const nextGen = generationRef.current + 1;
+    generationRef.current = nextGen;
+    const controller = new AbortController();
+    abortControllerRef.current = controller;
+    setSessionGeneration(nextGen);
+    return { generation: nextGen, signal: controller.signal };
+  }, []);
+
+  // Abort any in-flight request when root App unmounts.
+  useEffect(() => {
+    return () => {
+      abortControllerRef.current?.abort();
+    };
+  }, []);
 
   const [hasActiveSession, setHasActiveSession] = useState(false);
   const [isRedeeming, setIsRedeeming] = useState(false);
@@ -112,41 +141,55 @@ export function App() {
     disclaimer: string;
   } | null>(null);
 
-  const wipeSessionAndReturnToLanding = useCallback((errorMsg: string | null = null) => {
-    sessionTokenRef.current = null;
-    sessionIdRef.current = null;
-    clearVolatileBrowserStorage();
-    scrubTokenFromBrowserUrl();
-
-    setHasActiveSession(false);
-    setProbe(null);
-    setPhase('exploring');
-    setApprovalStatus('unapproved');
-    setSessionExpiresAt(null);
-    setSessionExpired(false);
-    setTurnNumber(0);
-    setDerivedDepth(1);
-    setMessages([]);
-    setCandidateChips([]);
-    setClosureReason(null);
-    setClosingMessage(null);
-    setDeliverables(null);
-    setApprovalState(null);
-    setStagedNodeEdits({});
-    setDrawerOpen(false);
-    setSettingsOpen(false);
-    setTurnError(null);
-    setCrisisState(null);
-    setActiveTab('dialogue');
-    setLandingError(errorMsg);
-  }, []);
-
-  const enterCrisisHalt = useCallback(
-    (payload: { hotlines: RespondentHotline[]; disclaimer: string }) => {
-      // R8 (§5.4): Immediately purge all local dialogue, deliverables, and approval state in memory.
+  const wipeSessionAndReturnToLanding = useCallback(
+    (errorMsg: string | null = null) => {
+      rotateSessionGeneration();
       sessionTokenRef.current = null;
       sessionIdRef.current = null;
       clearVolatileBrowserStorage();
+      scrubTokenFromBrowserUrl();
+
+      setIsRedeeming(false);
+      setIsSendingTurn(false);
+      setIsEscaping(false);
+      setIsWithdrawingTop(false);
+      setIsLoadingApproval(false);
+      setHasActiveSession(false);
+      setProbe(null);
+      setPhase('exploring');
+      setApprovalStatus('unapproved');
+      setSessionExpiresAt(null);
+      setSessionExpired(false);
+      setTurnNumber(0);
+      setDerivedDepth(1);
+      setMessages([]);
+      setCandidateChips([]);
+      setClosureReason(null);
+      setClosingMessage(null);
+      setDeliverables(null);
+      setApprovalState(null);
+      setStagedNodeEdits({});
+      setDrawerOpen(false);
+      setSettingsOpen(false);
+      setTurnError(null);
+      setCrisisState(null);
+      setActiveTab('dialogue');
+      setLandingError(errorMsg);
+    },
+    [rotateSessionGeneration],
+  );
+
+  const enterCrisisHalt = useCallback(
+    (payload: { hotlines: RespondentHotline[]; disclaimer: string }) => {
+      // R8 (§5.4) + Defect #2: Abort in-flight requests and purge all local session data in memory.
+      rotateSessionGeneration();
+      sessionTokenRef.current = null;
+      sessionIdRef.current = null;
+      clearVolatileBrowserStorage();
+      setIsSendingTurn(false);
+      setIsEscaping(false);
+      setIsWithdrawingTop(false);
+      setIsLoadingApproval(false);
       setMessages([]);
       setCandidateChips([]);
       setDeliverables(null);
@@ -161,48 +204,67 @@ export function App() {
         disclaimer: payload.disclaimer || NON_MEDICAL_DISCLAIMER,
       });
     },
-    [],
+    [rotateSessionGeneration],
   );
 
-  const refreshApprovalState = useCallback(async () => {
-    const sid = sessionIdRef.current;
-    const token = sessionTokenRef.current;
-    if (!sid || !token) return;
+  const refreshApprovalState = useCallback(
+    async (boundGeneration?: number) => {
+      const capturedGeneration = boundGeneration ?? generationRef.current;
+      const signal = abortControllerRef.current?.signal;
+      const sid = sessionIdRef.current;
+      const token = sessionTokenRef.current;
+      if (!sid || !token || generationRef.current !== capturedGeneration) return;
 
-    setIsLoadingApproval(true);
-    try {
-      const state = await apiClient.getApprovalState(sid, token);
-      setApprovalState(state);
-      setApprovalStatus(state.approval_status);
-      setPhase(state.phase);
-    } catch (err) {
-      if (err instanceof RespondentApiError) {
-        if (err.sessionInvalidated) {
-          wipeSessionAndReturnToLanding(err.message);
-          return;
+      setIsLoadingApproval(true);
+      try {
+        const state = await apiClient.getApprovalState(sid, token, signal);
+        if (generationRef.current !== capturedGeneration) return;
+        setApprovalState(state);
+        setApprovalStatus(state.approval_status);
+        setPhase(state.phase);
+      } catch (err) {
+        if (generationRef.current !== capturedGeneration) return;
+        if (err instanceof RespondentApiError) {
+          if (err.kind === 'aborted') return;
+          if (err.sessionInvalidated) {
+            wipeSessionAndReturnToLanding(err.message);
+            return;
+          }
+          if (err.kind === 'crisis_halted' && err.crisisPayload) {
+            enterCrisisHalt(err.crisisPayload);
+            return;
+          }
+          if (err.kind === 'session_expired') {
+            setSessionExpired(true);
+          }
         }
-        if (err.kind === 'crisis_halted' && err.crisisPayload) {
-          enterCrisisHalt(err.crisisPayload);
-          return;
-        }
-        if (err.kind === 'session_expired') {
-          setSessionExpired(true);
+      } finally {
+        if (generationRef.current === capturedGeneration) {
+          setIsLoadingApproval(false);
         }
       }
-    } finally {
-      setIsLoadingApproval(false);
-    }
-  }, [apiClient, enterCrisisHalt, wipeSessionAndReturnToLanding]);
+    },
+    [apiClient, enterCrisisHalt, wipeSessionAndReturnToLanding],
+  );
 
   const performRedeem = useCallback(
-    async (token: string) => {
+    async (token: string, useInitialDedupe = false) => {
+      const { generation: capturedGeneration, signal } = rotateSessionGeneration();
+      sessionTokenRef.current = null;
+      sessionIdRef.current = null;
+
       setIsRedeeming(true);
       setLandingError(null);
       // Scrub URL immediately BEFORE awaiting network so the short-link token never lingers (§5.1).
       scrubTokenFromBrowserUrl();
 
       try {
-        const redeemed = await redeemOnce(apiClient, token);
+        const redeemed = useInitialDedupe
+          ? await redeemOnce(apiClient, token)
+          : await apiClient.redeemShortLink(token, signal);
+
+        if (generationRef.current !== capturedGeneration) return;
+
         sessionIdRef.current = redeemed.session_id;
         sessionTokenRef.current = redeemed.session_token;
 
@@ -229,21 +291,27 @@ export function App() {
         setClosureReason(null);
         setClosingMessage(null);
         setDeliverables(null);
+        setApprovalState(null);
         setStagedNodeEdits({});
+        setTurnError(null);
+        setCrisisState(null);
         setActiveTab('dialogue');
         setHasActiveSession(true);
 
-        // Fetch initial compliance_notice & nodes right away.
-        await refreshApprovalState();
+        await refreshApprovalState(capturedGeneration);
       } catch (err) {
+        if (generationRef.current !== capturedGeneration) return;
+        if (err instanceof RespondentApiError && err.kind === 'aborted') return;
         const msg =
           err instanceof RespondentApiError ? err.message : GENERIC_SERVER_ERROR_MESSAGE;
         wipeSessionAndReturnToLanding(msg);
       } finally {
-        setIsRedeeming(false);
+        if (generationRef.current === capturedGeneration) {
+          setIsRedeeming(false);
+        }
       }
     },
-    [apiClient, refreshApprovalState, wipeSessionAndReturnToLanding],
+    [apiClient, refreshApprovalState, rotateSessionGeneration, wipeSessionAndReturnToLanding],
   );
 
   // Auto-redeem if opened via `/s/:token` or `/?t=:token`.
@@ -254,14 +322,16 @@ export function App() {
     );
     scrubTokenFromBrowserUrl();
     if (token) {
-      void performRedeem(token);
+      void performRedeem(token, true);
     }
   }, [performRedeem]);
 
   const handleSendTurn = async (text: string) => {
+    const capturedGeneration = generationRef.current;
+    const signal = abortControllerRef.current?.signal;
     const sid = sessionIdRef.current;
     const token = sessionTokenRef.current;
-    if (!sid || !token || isSendingTurn) return;
+    if (!sid || !token || isSendingTurn || sessionExpired) return;
 
     setTurnError(null);
     setIsSendingTurn(true);
@@ -276,7 +346,8 @@ export function App() {
     ]);
 
     try {
-      const res = await apiClient.submitTurn(sid, token, text);
+      const res = await apiClient.submitTurn(sid, token, text, signal);
+      if (generationRef.current !== capturedGeneration) return;
 
       if (res.crisis_halted || res.phase === 'crisis_halted') {
         enterCrisisHalt({
@@ -315,14 +386,17 @@ export function App() {
         setDeliverables(res.deliverables);
       }
 
-      await refreshApprovalState();
+      await refreshApprovalState(capturedGeneration);
+      if (generationRef.current !== capturedGeneration) return;
 
       if (res.converged || res.phase === 'completed') {
         setDrawerOpen(false);
         setActiveTab('insight');
       }
     } catch (err) {
+      if (generationRef.current !== capturedGeneration) return;
       if (err instanceof RespondentApiError) {
+        if (err.kind === 'aborted') return;
         if (err.sessionInvalidated) {
           wipeSessionAndReturnToLanding(err.message);
           return;
@@ -336,12 +410,16 @@ export function App() {
           if (err.completedPayload.deliverables) {
             setDeliverables(err.completedPayload.deliverables);
           }
-          await refreshApprovalState();
+          await refreshApprovalState(capturedGeneration);
+          if (generationRef.current !== capturedGeneration) return;
           setActiveTab('insight');
           return;
         }
         if (err.kind === 'session_expired') {
           setSessionExpired(true);
+          setClosureReason('session_expired');
+          setCandidateChips([]);
+          setDrawerOpen(false);
           if (err.expiredPayload?.deliverables) {
             setDeliverables(err.expiredPayload.deliverables);
           }
@@ -353,29 +431,38 @@ export function App() {
         setTurnError(GENERIC_SERVER_ERROR_MESSAGE);
       }
     } finally {
-      setIsSendingTurn(false);
+      if (generationRef.current === capturedGeneration) {
+        setIsSendingTurn(false);
+      }
     }
   };
 
   const handleEscape = async () => {
+    const capturedGeneration = generationRef.current;
+    const signal = abortControllerRef.current?.signal;
     const sid = sessionIdRef.current;
     const token = sessionTokenRef.current;
-    if (!sid || !token || isEscaping) return;
+    if (!sid || !token || isEscaping || sessionExpired) return;
 
     setTurnError(null);
     setIsEscaping(true);
     try {
-      const res = await apiClient.escapeToBrief(sid, token);
+      const res = await apiClient.escapeToBrief(sid, token, signal);
+      if (generationRef.current !== capturedGeneration) return;
+
       setPhase(res.phase);
       setClosureReason(res.closure_reason);
       setClosingMessage(res.closing_message);
       setDeliverables(res.deliverables);
       setCandidateChips([]);
       setDrawerOpen(false);
-      await refreshApprovalState();
+      await refreshApprovalState(capturedGeneration);
+      if (generationRef.current !== capturedGeneration) return;
       setActiveTab('insight');
     } catch (err) {
+      if (generationRef.current !== capturedGeneration) return;
       if (err instanceof RespondentApiError) {
+        if (err.kind === 'aborted') return;
         if (err.sessionInvalidated) {
           wipeSessionAndReturnToLanding(err.message);
           return;
@@ -389,8 +476,21 @@ export function App() {
           if (err.completedPayload.deliverables) {
             setDeliverables(err.completedPayload.deliverables);
           }
-          await refreshApprovalState();
+          await refreshApprovalState(capturedGeneration);
+          if (generationRef.current !== capturedGeneration) return;
           setActiveTab('insight');
+          return;
+        }
+        // PR #9 Review Defect #5: Handle 410 `session_expired` identically to turn/approval flows!
+        if (err.kind === 'session_expired') {
+          setSessionExpired(true);
+          setClosureReason('session_expired');
+          setCandidateChips([]);
+          setDrawerOpen(false);
+          if (err.expiredPayload?.deliverables) {
+            setDeliverables(err.expiredPayload.deliverables);
+          }
+          setTurnError(err.message);
           return;
         }
         setTurnError(err.message);
@@ -398,7 +498,9 @@ export function App() {
         setTurnError(GENERIC_SERVER_ERROR_MESSAGE);
       }
     } finally {
-      setIsEscaping(false);
+      if (generationRef.current === capturedGeneration) {
+        setIsEscaping(false);
+      }
     }
   };
 
@@ -439,6 +541,8 @@ export function App() {
       | { ok: true; response: RespondentApprovalPreviewResponse }
       | { ok: false; message: string | null }
     > => {
+      const capturedGeneration = generationRef.current;
+      const signal = abortControllerRef.current?.signal;
       const sid = sessionIdRef.current;
       const token = sessionTokenRef.current;
       if (!sid || !token) {
@@ -446,10 +550,19 @@ export function App() {
       }
 
       try {
-        const response = await apiClient.previewApproval(sid, token, input);
+        const response = await apiClient.previewApproval(sid, token, input, signal);
+        if (generationRef.current !== capturedGeneration) {
+          return { ok: false, message: null };
+        }
         return { ok: true, response };
       } catch (err) {
+        if (generationRef.current !== capturedGeneration) {
+          return { ok: false, message: null };
+        }
         if (err instanceof RespondentApiError) {
+          if (err.kind === 'aborted') {
+            return { ok: false, message: null };
+          }
           if (err.sessionInvalidated) {
             wipeSessionAndReturnToLanding(err.message);
             return { ok: false, message: null };
@@ -477,6 +590,7 @@ export function App() {
       | {
           ok: false;
           kind:
+            | 'aborted'
             | 'approval_conflict'
             | 'pii_review_required'
             | 'workplace_double_confirm_required'
@@ -489,6 +603,8 @@ export function App() {
           guardrailViolations?: Array<{ code: string; message: string }>;
         }
     > => {
+      const capturedGeneration = generationRef.current;
+      const signal = abortControllerRef.current?.signal;
       const sid = sessionIdRef.current;
       const token = sessionTokenRef.current;
       if (!sid || !token) {
@@ -496,9 +612,12 @@ export function App() {
       }
 
       try {
-        const res = await apiClient.submitApproval(sid, token, input);
+        const res = await apiClient.submitApproval(sid, token, input, signal);
+        if (generationRef.current !== capturedGeneration) {
+          return { ok: false, kind: 'aborted', message: '' };
+        }
+
         setApprovalStatus(res.approval_status);
-        // Clear staged label edits that were just committed to server, and reload authoritative state.
         setStagedNodeEdits((prev) => {
           const next: Record<string, StagedNodeEdit> = {};
           for (const [k, v] of Object.entries(prev)) {
@@ -511,10 +630,19 @@ export function App() {
           }
           return next;
         });
-        await refreshApprovalState();
+        await refreshApprovalState(capturedGeneration);
+        if (generationRef.current !== capturedGeneration) {
+          return { ok: false, kind: 'aborted', message: '' };
+        }
         return { ok: true, brief: res.approved_brief };
       } catch (err) {
+        if (generationRef.current !== capturedGeneration) {
+          return { ok: false, kind: 'aborted', message: '' };
+        }
         if (err instanceof RespondentApiError) {
+          if (err.kind === 'aborted') {
+            return { ok: false, kind: 'aborted', message: '' };
+          }
           if (err.sessionInvalidated) {
             wipeSessionAndReturnToLanding(err.message);
             return { ok: false, kind: 'other', message: err.message };
@@ -567,6 +695,8 @@ export function App() {
 
   const handleWithdrawApproval = useCallback(
     async (): Promise<{ ok: true } | { ok: false; message: string | null }> => {
+      const capturedGeneration = generationRef.current;
+      const signal = abortControllerRef.current?.signal;
       const sid = sessionIdRef.current;
       const token = sessionTokenRef.current;
       if (!sid || !token) {
@@ -575,12 +705,24 @@ export function App() {
 
       setIsWithdrawingTop(true);
       try {
-        const res = await apiClient.withdrawApproval(sid, token);
+        const res = await apiClient.withdrawApproval(sid, token, signal);
+        if (generationRef.current !== capturedGeneration) {
+          return { ok: false, message: null };
+        }
         setApprovalStatus(res.approval_status);
-        await refreshApprovalState();
+        await refreshApprovalState(capturedGeneration);
+        if (generationRef.current !== capturedGeneration) {
+          return { ok: false, message: null };
+        }
         return { ok: true };
       } catch (err) {
+        if (generationRef.current !== capturedGeneration) {
+          return { ok: false, message: null };
+        }
         if (err instanceof RespondentApiError) {
+          if (err.kind === 'aborted') {
+            return { ok: false, message: null };
+          }
           if (err.sessionInvalidated) {
             wipeSessionAndReturnToLanding(err.message);
             return { ok: false, message: null };
@@ -596,7 +738,9 @@ export function App() {
         }
         return { ok: false, message: GENERIC_SERVER_ERROR_MESSAGE };
       } finally {
-        setIsWithdrawingTop(false);
+        if (generationRef.current === capturedGeneration) {
+          setIsWithdrawingTop(false);
+        }
       }
     },
     [apiClient, enterCrisisHalt, refreshApprovalState, wipeSessionAndReturnToLanding],
@@ -629,7 +773,7 @@ export function App() {
       <LandingView
         isRedeeming={isRedeeming}
         errorMessage={landingError}
-        onManualRedeem={(token) => void performRedeem(token)}
+        onManualRedeem={(token) => void performRedeem(token, false)}
       />
     );
   }
@@ -637,7 +781,11 @@ export function App() {
   const isCompleted = phase === 'completed';
 
   return (
-    <div className="app-viewport" data-testid="respondent-session-shell">
+    <div
+      className="app-viewport"
+      data-testid="respondent-session-shell"
+      data-session-expired={sessionExpired ? 'true' : 'false'}
+    >
       <IcebergCapsuleBar
         derivedDepth={derivedDepth}
         lockedNodeCount={lockedNodeCount}
@@ -739,11 +887,12 @@ export function App() {
 
         {activeTab === 'approval' && (
           <ApprovalShareView
+            key={sessionGeneration}
             approvalState={approvalState}
             effectiveNodes={effectiveNodes}
             isLoadingState={isLoadingApproval}
             sessionExpired={sessionExpired}
-            onRefreshState={refreshApprovalState}
+            onRefreshState={() => refreshApprovalState()}
             onEditNodeLabel={handleEditNodeLabel}
             onToggleDeleteNode={handleToggleDeleteNode}
             onRequestPreview={handleRequestPreview}

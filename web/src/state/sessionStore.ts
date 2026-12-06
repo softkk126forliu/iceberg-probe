@@ -11,12 +11,14 @@
  *    `defense_shell` per R10) unless explicitly checked by the respondent.
  */
 
-import type {
-  IcebergNodeType,
-  NodeApprovalDecisionInput,
-  NodeSource,
-  NodeStatus,
-  RespondentApprovalNodeView,
+import {
+  MAX_KNOWN_ITEM_CHARS,
+  MAX_KNOWN_LIST_ITEMS,
+  type IcebergNodeType,
+  type NodeApprovalDecisionInput,
+  type NodeSource,
+  type NodeStatus,
+  type RespondentApprovalNodeView,
 } from '../api/types.js';
 
 export interface StagedNodeEdit {
@@ -147,10 +149,42 @@ export function buildNodeDecisions(
 
 /**
  * Parse comma / Chinese comma / semicolon / newline separated memory-only PII hint lists.
+ * Empty entries (whitespace-only) are ignored.
  */
 export function parseKnownHintList(raw: string): string[] {
   return raw
     .split(/[,，;；\n]+/)
     .map((item) => item.trim())
     .filter((item) => item.length > 0);
+}
+
+export type KnownHintValidationResult =
+  | { ok: true; items: string[]; message: null }
+  | { ok: false; items: string[]; message: string };
+
+/**
+ * Explicitly validate PII hint entries without silent truncation (PR #9 Defect #3).
+ * Never echoes user-supplied text in error messages.
+ */
+export function validateKnownHintList(
+  raw: string,
+  fieldLabel: string,
+): KnownHintValidationResult {
+  const items = parseKnownHintList(raw);
+  if (items.length > MAX_KNOWN_LIST_ITEMS) {
+    return {
+      ok: false,
+      items,
+      message: `${fieldLabel}最多允许 ${MAX_KNOWN_LIST_ITEMS} 个（当前已输入 ${items.length} 个），请删减后再继续。`,
+    };
+  }
+  const hasOverlongItem = items.some((item) => item.length > MAX_KNOWN_ITEM_CHARS);
+  if (hasOverlongItem) {
+    return {
+      ok: false,
+      items,
+      message: `${fieldLabel}每项长度最多 ${MAX_KNOWN_ITEM_CHARS} 字，请缩短或拆分超长条目后再继续。`,
+    };
+  }
+  return { ok: true, items, message: null };
 }

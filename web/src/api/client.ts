@@ -37,6 +37,7 @@ import {
 } from './types.js';
 
 export type ApiErrorKind =
+  | 'aborted'
   | 'link_unavailable'
   | 'session_invalid'
   | 'invalid_request'
@@ -158,14 +159,38 @@ function sanitizeNodeDecisions(decisions: readonly NodeApprovalDecisionInput[]):
   });
 }
 
-function sanitizeKnownList(values: readonly string[] | undefined): string[] | undefined {
+/**
+ * Strictly validate `known_names` / `known_companies` without silent truncation (PR #9 Defect #3).
+ * Empty entries (after trim) are ignored; >50 items or >80 chars throws `invalid_request` (400)
+ * without echoing any user-entered content.
+ */
+function validateKnownListStrict(
+  values: readonly string[] | undefined,
+  fieldLabel: string,
+): string[] | undefined {
   if (!values || values.length === 0) return undefined;
-  const cleaned = values
-    .map((v) => v.trim())
-    .filter((v) => v.length > 0)
-    .slice(0, MAX_KNOWN_LIST_ITEMS)
-    .map((v) => v.slice(0, MAX_KNOWN_ITEM_CHARS));
-  return cleaned.length > 0 ? cleaned : undefined;
+  const cleaned = values.map((v) => v.trim()).filter((v) => v.length > 0);
+  if (cleaned.length === 0) return undefined;
+
+  if (cleaned.length > MAX_KNOWN_LIST_ITEMS) {
+    throw new RespondentApiError({
+      kind: 'invalid_request',
+      status: 400,
+      message: `${fieldLabel}数量超出上限（最多 ${MAX_KNOWN_LIST_ITEMS} 个），请删减后重试。`,
+    });
+  }
+
+  for (const item of cleaned) {
+    if (item.length > MAX_KNOWN_ITEM_CHARS) {
+      throw new RespondentApiError({
+        kind: 'invalid_request',
+        status: 400,
+        message: `${fieldLabel}单条长度超出上限（每项最多 ${MAX_KNOWN_ITEM_CHARS} 字），请缩短后重试。`,
+      });
+    }
+  }
+
+  return cleaned;
 }
 
 async function safeParseJson(res: Response): Promise<Record<string, unknown> | null> {
@@ -200,8 +225,17 @@ export class RespondentApiClient {
       token?: string;
       body?: Record<string, unknown>;
       isRedeem?: boolean;
+      signal?: AbortSignal;
     },
   ): Promise<T> {
+    if (init.signal?.aborted) {
+      throw new RespondentApiError({
+        kind: 'aborted',
+        status: 0,
+        message: '',
+      });
+    }
+
     const headers: Record<string, string> = {
       Accept: 'application/json',
     };
@@ -224,8 +258,16 @@ export class RespondentApiClient {
         cache: 'no-store',
         credentials: 'omit',
         referrerPolicy: 'no-referrer',
+        signal: init.signal,
       });
-    } catch {
+    } catch (err) {
+      if (init.signal?.aborted || (err instanceof Error && err.name === 'AbortError')) {
+        throw new RespondentApiError({
+          kind: 'aborted',
+          status: 0,
+          message: '',
+        });
+      }
       throw new RespondentApiError({
         kind: 'network_error',
         status: 0,
@@ -422,7 +464,7 @@ export class RespondentApiClient {
   }
 
   /** POST /api/short-links/:token/redeem — body MUST be empty object `{}`. */
-  redeemShortLink(token: string): Promise<RedeemShortLinkResponse> {
+  redeemShortLink(token: string, signal?: AbortSignal): Promise<RedeemShortLinkResponse> {
     const cleanToken = token.trim();
     if (!cleanToken) {
       return Promise.reject(
@@ -440,17 +482,23 @@ export class RespondentApiClient {
         method: 'POST',
         body: {},
         isRedeem: true,
+        signal,
       },
     );
   }
 
   /** GET /api/sessions/:sessionId */
-  getSession(sessionId: string, sessionToken: string): Promise<RespondentSessionResponse> {
+  getSession(
+    sessionId: string,
+    sessionToken: string,
+    signal?: AbortSignal,
+  ): Promise<RespondentSessionResponse> {
     return this.requestJson<RespondentSessionResponse>(
       `/api/sessions/${encodeURIComponent(sessionId)}`,
       {
         method: 'GET',
         token: sessionToken,
+        signal,
       },
     );
   }
@@ -460,6 +508,7 @@ export class RespondentApiClient {
     sessionId: string,
     sessionToken: string,
     text: string,
+    signal?: AbortSignal,
   ): Promise<RespondentTurnResponse> {
     const trimmed = text.trim();
     if (trimmed.length === 0 || trimmed.length > MAX_TURN_TEXT_CHARS) {
@@ -477,18 +526,24 @@ export class RespondentApiClient {
         method: 'POST',
         token: sessionToken,
         body: { text: trimmed },
+        signal,
       },
     );
   }
 
   /** POST /api/sessions/:sessionId/escape — body MUST be empty object `{}`. */
-  escapeToBrief(sessionId: string, sessionToken: string): Promise<RespondentEscapeResponse> {
+  escapeToBrief(
+    sessionId: string,
+    sessionToken: string,
+    signal?: AbortSignal,
+  ): Promise<RespondentEscapeResponse> {
     return this.requestJson<RespondentEscapeResponse>(
       `/api/sessions/${encodeURIComponent(sessionId)}/escape`,
       {
         method: 'POST',
         token: sessionToken,
         body: {},
+        signal,
       },
     );
   }
@@ -497,12 +552,14 @@ export class RespondentApiClient {
   getApprovalState(
     sessionId: string,
     sessionToken: string,
+    signal?: AbortSignal,
   ): Promise<RespondentApprovalStateResponse> {
     return this.requestJson<RespondentApprovalStateResponse>(
       `/api/sessions/${encodeURIComponent(sessionId)}/approval`,
       {
         method: 'GET',
         token: sessionToken,
+        signal,
       },
     );
   }
@@ -512,11 +569,20 @@ export class RespondentApiClient {
     sessionId: string,
     sessionToken: string,
     input: ApprovalPreviewInput,
+    signal?: AbortSignal,
   ): Promise<RespondentApprovalPreviewResponse> {
-    const knownNames = sanitizeKnownList(input.known_names);
-    const knownCompanies = sanitizeKnownList(input.known_companies);
+    let knownNames: string[] | undefined;
+    let knownCompanies: string[] | undefined;
+    let cleanDecisions: NodeApprovalDecisionInput[];
+    try {
+      knownNames = validateKnownListStrict(input.known_names, '补充人名');
+      knownCompanies = validateKnownListStrict(input.known_companies, '补充公司/机构名');
+      cleanDecisions = sanitizeNodeDecisions(input.node_decisions);
+    } catch (err) {
+      return Promise.reject(err);
+    }
     const body: Record<string, unknown> = {
-      node_decisions: sanitizeNodeDecisions(input.node_decisions),
+      node_decisions: cleanDecisions,
     };
     if (knownNames) body.known_names = knownNames;
     if (knownCompanies) body.known_companies = knownCompanies;
@@ -527,6 +593,7 @@ export class RespondentApiClient {
         method: 'POST',
         token: sessionToken,
         body,
+        signal,
       },
     );
   }
@@ -536,6 +603,7 @@ export class RespondentApiClient {
     sessionId: string,
     sessionToken: string,
     input: ApprovalSubmitInput,
+    signal?: AbortSignal,
   ): Promise<RespondentApprovalSubmitResponse> {
     if (!Number.isInteger(input.expected_state_version) || input.expected_state_version < 1) {
       return Promise.reject(
@@ -547,10 +615,18 @@ export class RespondentApiClient {
       );
     }
 
-    const knownNames = sanitizeKnownList(input.known_names);
-    const knownCompanies = sanitizeKnownList(input.known_companies);
+    let knownNames: string[] | undefined;
+    let knownCompanies: string[] | undefined;
+    let cleanDecisions: NodeApprovalDecisionInput[];
+    try {
+      knownNames = validateKnownListStrict(input.known_names, '补充人名');
+      knownCompanies = validateKnownListStrict(input.known_companies, '补充公司/机构名');
+      cleanDecisions = sanitizeNodeDecisions(input.node_decisions);
+    } catch (err) {
+      return Promise.reject(err);
+    }
     const body: Record<string, unknown> = {
-      node_decisions: sanitizeNodeDecisions(input.node_decisions),
+      node_decisions: cleanDecisions,
       explicit_consent: input.explicit_consent === true,
       expected_state_version: input.expected_state_version,
     };
@@ -569,6 +645,7 @@ export class RespondentApiClient {
         method: 'POST',
         token: sessionToken,
         body,
+        signal,
       },
     );
   }
@@ -577,6 +654,7 @@ export class RespondentApiClient {
   withdrawApproval(
     sessionId: string,
     sessionToken: string,
+    signal?: AbortSignal,
   ): Promise<RespondentApprovalWithdrawResponse> {
     return this.requestJson<RespondentApprovalWithdrawResponse>(
       `/api/sessions/${encodeURIComponent(sessionId)}/approval/withdraw`,
@@ -584,6 +662,7 @@ export class RespondentApiClient {
         method: 'POST',
         token: sessionToken,
         body: {},
+        signal,
       },
     );
   }

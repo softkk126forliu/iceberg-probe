@@ -19,6 +19,11 @@
 
 ## 2. 安全硬约束落地说明
 
+- **防点击劫持（Clickjacking 防护）**：生产静态服务器 `web/server.mjs`（`npm run start --workspace=@iceberg/web`）在**所有 HTTP 响应头**中强制下发 `Content-Security-Policy: ...; frame-ancestors 'none'` 与 `X-Frame-Options: DENY`（HTML `<meta>` CSP 按规范无法生效 `frame-ancestors`），并对 HTML 入口与 `/api/*` 下发 `Cache-Control: no-store, no-cache, must-revalidate`；同时通过原始 URL 拦截与 `realpathSync` 阻止路径穿越（`..`、`%2e%2e%2f`、双斜杠绝对路径）与符号链接逃逸。
+  > ⚠️ **Nginx / CDN 部署必读警告**：若生产环境不使用 `web/server.mjs` 而改由 Nginx、Caddy 或 CDN 直接托管 `web/dist` 静态产物，**必须在网关/静态服务器层显式配置响应头** `Content-Security-Policy: default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self'; connect-src 'self'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'` 与 `X-Frame-Options: DENY`（以及 HTML 入口 `Cache-Control: no-store`），否则 `<meta>` CSP 无法阻止受访端核准页被恶意站点 `<iframe>` 嵌套诱导点击。
+- **跨会话异步串扰隔离**：`App.tsx` 通过单调递增会话代际号（`generation`）与 `AbortController` 管理所有在途请求；一旦触发「清除本地会话数据并退出」、兑换新短链、令牌失效或危机熔断，立即 `abort()` 旧请求并在每个 `await` 后拦截非当前代际的状态写入。
+- **PII 补充脱敏词显式边界校验**：`known_names` / `known_companies` 严格限制最多 50 项、每项 ≤80 字；超限时前端禁用预览/提交按钮并提示错误、客户端拒绝静默截断，确保 WYSIWYG 预览与实际提交范围完全一致。
+- **已核准态防误覆盖**：`approval_status === 'approved'` 时隐藏勾选、预览与提交控件，仅展示已核准简报与「撤回核准」入口；如需修改须先显式撤回核准。
 - **令牌与原始对话零持久化**：`session_token`（`ics_...`）、原始对话、节点草稿与 PII 提示词**仅存于浏览器内存**，不写入 `localStorage`、`sessionStorage`、`IndexedDB`、`Cookie` 或 Service Worker 缓存。
 - **零三方外链与上报**：无任何统计/埋点 SDK、无外链字体/图标/CDN 脚本；`index.html` 配置 `<meta name="referrer" content="no-referrer">` 与同源 CSP（`connect-src 'self'`）。
 - **令牌仅发往同源 `/api/*`**：`RespondentApiClient` 拒绝跨源 `VITE_API_BASE`，收到 `401` / `404` 立即清空内存与临时存储并退回落地页。
@@ -47,8 +52,9 @@ ICEBERG_DB_PATH=:memory: npm run start:server
 # 终端 2：启动前端开发服务器（默认 http://127.0.0.1:5173，自动代理 /api 到 127.0.0.1:8787）
 npm run dev --workspace=@iceberg/web
 
-# 生产构建检查
+# 生产构建与启动内置安全静态服务器（默认 http://127.0.0.1:4173，可通过 API_UPSTREAM 指定后端地址）
 npm run build:web
+API_UPSTREAM=http://127.0.0.1:8787 npm run start --workspace=@iceberg/web
 ```
 
 ## 5. 测试与 Playwright E2E

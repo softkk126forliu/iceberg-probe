@@ -3,17 +3,19 @@
  *
  * - Runs the REAL unmodified `@iceberg/server` (`createIcebergServer`) backed by `:memory:` SQLite
  *   and a deterministic zero-network `MockLLMProvider` (zero live API calls).
- * - Serves the production Vite bundle (`web/dist`) on `APP_PORT` (default 4177) and forwards
- *   `/api/*` and `/health` to `@iceberg/server` on the exact same origin.
+ * - Uses the REAL production static server `createWebStaticServer` (`web/server.mjs`) on `APP_PORT`
+ *   (default 4177), serving `web/dist` with full clickjacking (`frame-ancestors 'none'` +
+ *   `X-Frame-Options: DENY`) and path-traversal protections while forwarding `/api/*` and `/health`
+ *   on the same origin.
  * - Exposes a separate test-fixture helper server on `CONTROL_PORT` (default 4178) so Playwright
  *   specs can create initiators, probes, and short links without modifying `server/src/*`.
  */
 
-import { existsSync, readFileSync } from 'node:fs';
 import { createServer } from 'node:http';
-import { extname, join, normalize, resolve } from 'node:path';
+import { resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createIcebergServer, createRequestHandler } from '../../server/dist/src/index.js';
+import { createWebStaticServer } from '../server.mjs';
 
 const __dirname = fileURLToPath(new URL('.', import.meta.url));
 const distDir = resolve(__dirname, '../dist');
@@ -21,14 +23,9 @@ const distDir = resolve(__dirname, '../dist');
 const APP_PORT = Number(process.env.E2E_APP_PORT || 4177);
 const CONTROL_PORT = Number(process.env.E2E_CONTROL_PORT || 4178);
 
-const MIME_TYPES = {
-  '.html': 'text/html; charset=utf-8',
-  '.js': 'application/javascript; charset=utf-8',
-  '.css': 'text/css; charset=utf-8',
-  '.svg': 'image/svg+xml',
-  '.json': 'application/json; charset=utf-8',
-  '.ico': 'image/x-icon',
-};
+function sleep(ms) {
+  return new Promise((r) => setTimeout(r, ms));
+}
 
 function makeDeterministicE2eProvider() {
   return {
@@ -51,6 +48,36 @@ function makeDeterministicE2eProvider() {
       }
 
       if (req.operation === 'sensor') {
+        if (combinedPrompt.includes('[SLOW_SESSION_A_CASE]')) {
+          await sleep(850);
+          return {
+            content: JSON.stringify({
+              defense_stance: { primary: 'open', confidence: 0.85, evidence_span: '旧会话' },
+              fast_thinking_trap: { detected: false, type: 'none' },
+              safety_readiness: 0.85,
+              llm_depth_hint: 5,
+              meta_event: 'normal',
+              extracted_candidates: [
+                {
+                  kind: 'core_B',
+                  label: '旧会话核心诉求_OLD_SESSION_CANARY',
+                  user_quote: '旧会话原话',
+                  confidence: 88,
+                },
+              ],
+              user_exact_words: ['旧会话'],
+            }),
+            model: 'mock/fast-sensor',
+            usage: {
+              prompt_tokens: 60,
+              completion_tokens: 30,
+              total_tokens: 90,
+              latency_ms: 850,
+              estimated_cost_usd: 0.0001,
+            },
+          };
+        }
+
         const isPiiCase = combinedPrompt.includes('[PII_CASE]');
         const candidates = isPiiCase
           ? [
@@ -120,6 +147,33 @@ function makeDeterministicE2eProvider() {
           throw new Error('simulated_upstream_worker_timeout');
         }
 
+        if (combinedPrompt.includes('[SLOW_SESSION_A_CASE]')) {
+          return {
+            content: JSON.stringify({
+              reflection: '旧会话延迟回复_OLD_SESSION_CANARY',
+              question: null,
+              candidate_chips: ['旧会话候选气泡_OLD_SESSION_CANARY'],
+              node_updates: [
+                {
+                  action: 'add',
+                  type: 'core_B',
+                  label: '旧会话核心诉求_OLD_SESSION_CANARY',
+                  user_quote: '旧会话原话',
+                  confidence: 90,
+                },
+              ],
+            }),
+            model: 'mock/deep-worker',
+            usage: {
+              prompt_tokens: 80,
+              completion_tokens: 40,
+              total_tokens: 120,
+              latency_ms: 5,
+              estimated_cost_usd: 0.0002,
+            },
+          };
+        }
+
         return {
           content: JSON.stringify({
             reflection: '听起来你真正在意的并不是少做事，而是希望在有限精力下先把最关键的目标边界对齐。',
@@ -179,35 +233,9 @@ const apiHandler = createRequestHandler(iceberg.db, {
   approvalService: iceberg.approvalService,
 });
 
-const appServer = createServer(async (req, res) => {
-  const url = new URL(req.url || '/', `http://127.0.0.1:${APP_PORT}`);
-  if (url.pathname.startsWith('/api/') || url.pathname === '/health') {
-    await apiHandler(req, res);
-    return;
-  }
-
-  // Serve built static assets from web/dist with SPA fallback to index.html
-  let relPath = url.pathname === '/' ? '/index.html' : url.pathname;
-  const safePath = normalize(relPath).replace(/^(\.\.(\/|\\|$))+/, '');
-  let candidateFile = join(distDir, safePath);
-
-  if (!existsSync(candidateFile) || !extname(candidateFile)) {
-    candidateFile = join(distDir, 'index.html');
-  }
-
-  try {
-    const content = readFileSync(candidateFile);
-    const mime = MIME_TYPES[extname(candidateFile)] || 'application/octet-stream';
-    res.writeHead(200, {
-      'Content-Type': mime,
-      'Cache-Control': 'no-store',
-      'X-Content-Type-Options': 'nosniff',
-    });
-    res.end(content);
-  } catch {
-    res.writeHead(404, { 'Content-Type': 'text/plain; charset=utf-8' });
-    res.end('Missing web/dist build');
-  }
+const appServer = createWebStaticServer({
+  distDir,
+  apiHandler,
 });
 
 const controlServer = createServer(async (req, res) => {
