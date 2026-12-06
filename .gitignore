@@ -15,3 +15,18 @@ build/
 playwright-report/
 test-results/
 web/.test-dist/
+
+# Step 5 Capacitor Android 壳生成物与签名密钥（§8.3）
+app/www/
+app/dist/
+app/.test-dist/
+app/.www-staging-*/
+app/.www-old-*/
+app/android/app/build/
+app/android/build/
+app/android/.gradle/
+app/android/local.properties
+*.jks
+*.keystore
+keystore.properties
+
