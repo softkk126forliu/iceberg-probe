@@ -436,3 +436,145 @@ test('T3: post-turn overrun emits structured console.error alert without rolling
     db.close();
   }
 });
+
+test('T4: in-flight reservation admitted before UTC midnight (23:59 D) blocks over-admission on D+1 (00:00:30)', () => {
+  // Why filtering `global_budget_reservations` by `usage_day = ?` broke the invariant across UTC midnight:
+  //   1. R1 is admitted at `2026-12-05T23:59:00.000Z` (`usage_day = '2026-12-05'`, `expires_at = 00:04:00Z`).
+  //   2. At `2026-12-06T00:00:30.000Z`, R1 is STILL active in-flight, and when it finishes `recordLlmUsage()`
+  //      records its spend onto `usage_day = '2026-12-06'` (settlement day).
+  //   3. With tight caps `cost_cap = 0.006`, `token_cap = 600` and bounds `0.004 / 400`
+  //      (note: `0.01 / 1000` would NOT catch 2 turns because `0.008 <= 0.01`):
+  //      - Legacy `WHERE usage_day = ?` saw `activeReservedCost = 0` on `2026-12-06` and erroneously
+  //        admitted R2 (`0 + 0 + 0.004 = 0.004 <= 0.006`). Both R1 and R2 then settled onto `2026-12-06`,
+  //        landing at `0.004 + 0.004 = 0.008 > 0.006` and `400 + 400 = 800 > 600`!
+  //      - Fixed `WHERE status = 'active' AND expires_at > ?` counts R1 in `activeReservedCost` (`0.004`),
+  //        so R2 sees `0 + 0.004 + 0.004 = 0.008 > 0.006` -> rejected (`global_daily_cost_cap`).
+
+  const COST_CAP = 0.006;
+  const TOKEN_CAP = 600;
+  const MAX_TURN_COST = 0.004;
+  const MAX_TURN_TOKENS = 400;
+  const TTL_SECONDS = 300;
+  const EPS = 1e-12;
+
+  let clock = '2026-12-05T23:59:00.000Z';
+  const db = new ServerDatabase(':memory:', {
+    nowIso: () => clock,
+    autoMigrate: true,
+  });
+
+  try {
+    const init = db.createInitiatorWithKey({ display_name: 'T4CrossDayAdmin' });
+    const repo = db.forInitiator(init.initiator.id);
+
+    const p1 = repo.createProbe({ topic: 'Day D Late Turn' });
+    const s1 = db.redeemShortLink(p1.short_link.token);
+    assert.equal(s1.ok, true);
+    if (!s1.ok) throw new Error('expected s1 redeem ok');
+
+    const p2 = repo.createProbe({ topic: 'Day D+1 Early Turn' });
+    const s2 = db.redeemShortLink(p2.short_link.token);
+    assert.equal(s2.ok, true);
+    if (!s2.ok) throw new Error('expected s2 redeem ok');
+
+    // 1. 23:59:00Z on Day D -> R1 admitted
+    const r1 = db.reserveGlobalBudget({
+      session_id: s1.response.session_id,
+      probe_id: p1.probe.id,
+      initiator_id: init.initiator.id,
+      cost_cap_usd: COST_CAP,
+      token_cap: TOKEN_CAP,
+      max_turn_cost_usd: MAX_TURN_COST,
+      max_turn_tokens: MAX_TURN_TOKENS,
+      ttl_seconds: TTL_SECONDS,
+    });
+    assert.equal(r1.reserved, true);
+    if (!r1.reserved) throw new Error('expected r1 reserved');
+
+    // 2. 00:00:30Z on Day D+1 (R1 still active, expires at 00:04:00Z) -> second reservation attempt
+    clock = '2026-12-06T00:00:30.000Z';
+    const r2 = db.reserveGlobalBudget({
+      session_id: s2.response.session_id,
+      probe_id: p2.probe.id,
+      initiator_id: init.initiator.id,
+      cost_cap_usd: COST_CAP,
+      token_cap: TOKEN_CAP,
+      max_turn_cost_usd: MAX_TURN_COST,
+      max_turn_tokens: MAX_TURN_TOKENS,
+      ttl_seconds: TTL_SECONDS,
+    });
+
+    // 3. R1 settles on D+1 (and if buggy code also admitted R2, settle R2 on D+1 too so overspend 0.008 / 800 is concrete)
+    clock = '2026-12-06T00:00:45.000Z';
+    db.recordLlmUsage({
+      session_id: s1.response.session_id,
+      probe_id: p1.probe.id,
+      initiator_id: init.initiator.id,
+      turn_number: 1,
+      is_crisis_session: false,
+      reservation_id: r1.reservation_id,
+      usage: {
+        model_fast: 'mock/fast',
+        model_deep: 'mock/deep',
+        llm_call_count: 4,
+        prompt_tokens: 280,
+        completion_tokens: 120,
+        total_tokens: 400,
+        latency_ms: 15,
+        estimated_cost_usd: 0.004,
+        degraded_to_template: false,
+      },
+    });
+
+    if (r2.reserved) {
+      db.recordLlmUsage({
+        session_id: s2.response.session_id,
+        probe_id: p2.probe.id,
+        initiator_id: init.initiator.id,
+        turn_number: 1,
+        is_crisis_session: false,
+        reservation_id: r2.reservation_id,
+        usage: {
+          model_fast: 'mock/fast',
+          model_deep: 'mock/deep',
+          llm_call_count: 4,
+          prompt_tokens: 280,
+          completion_tokens: 120,
+          total_tokens: 400,
+          latency_ms: 15,
+          estimated_cost_usd: 0.004,
+          degraded_to_template: false,
+        },
+      });
+    }
+
+    // 4. Assert D+1 ledger strictly respects cap and R2 was rejected with global_daily_cost_cap
+    const dPlus1 = db.getGlobalDailyUsage('2026-12-06');
+    assert.ok(
+      dPlus1.estimated_cost_usd <= COST_CAP + EPS,
+      `Cross-day boundary overspent on 2026-12-06: actual=${dPlus1.estimated_cost_usd} > cap=${COST_CAP} (tokens=${dPlus1.total_tokens} vs cap=${TOKEN_CAP})`,
+    );
+    assert.ok(
+      dPlus1.total_tokens <= TOKEN_CAP,
+      `Cross-day boundary tokens overspent on 2026-12-06: actual=${dPlus1.total_tokens} > cap=${TOKEN_CAP}`,
+    );
+
+    assert.equal(r2.reserved, false, 'D+1 admission must see active D reservation and reject R2');
+    if (r2.reserved) throw new Error('expected r2 rejected');
+    assert.equal(r2.reason, 'global_daily_cost_cap');
+
+    assert.ok(
+      Math.abs(dPlus1.estimated_cost_usd - 0.004) < EPS,
+      `Expected D+1 cost 0.004, got ${dPlus1.estimated_cost_usd}`,
+    );
+    assert.equal(dPlus1.total_tokens, 400);
+
+    const activeRow = db
+      .getTestOnlyRawHandle()
+      .prepare("SELECT COUNT(*) AS cnt FROM global_budget_reservations WHERE status = 'active'")
+      .get() as { cnt: number };
+    assert.equal(activeRow.cnt, 0);
+  } finally {
+    db.close();
+  }
+});

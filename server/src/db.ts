@@ -2579,14 +2579,17 @@ export class ServerDatabase {
         estimated_cost_usd: number;
       };
 
+      // Include ALL unexpired active reservations (no `usage_day = ?` filter) so a turn
+      // admitted at 23:59 UTC on day D that settles at 00:01 UTC onto day D+1's ledger
+      // cannot be missed by D+1's admission check and breach D+1's cap.
       const reservedRow = this.db
         .prepare(
           `SELECT COALESCE(SUM(reserved_tokens), 0) AS reserved_tokens,
                   COALESCE(SUM(reserved_cost_usd), 0) AS reserved_cost_usd
              FROM global_budget_reservations
-            WHERE usage_day = ? AND status = 'active' AND expires_at > ?`,
+            WHERE status = 'active' AND expires_at > ?`,
         )
-        .get(usageDay, now) as {
+        .get(now) as {
         reserved_tokens: number;
         reserved_cost_usd: number;
       };
