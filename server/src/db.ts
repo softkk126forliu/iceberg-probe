@@ -24,6 +24,7 @@ import {
   safeEqualHex,
   sha256Hex,
 } from './crypto.js';
+import { assertValidReservationBounds } from './quota.js';
 import {
   NON_MEDICAL_DISCLAIMER,
   WORKPLACE_DELEGATION_NOTICE,
@@ -1736,10 +1737,8 @@ export interface ReserveGlobalBudgetInput {
   initiator_id: string;
   cost_cap_usd: number;
   token_cap: number;
-  estimated_turn_cost_usd?: number;
-  estimated_turn_tokens?: number;
-  default_turn_cost_usd: number;
-  default_turn_tokens: number;
+  max_turn_cost_usd: number;
+  max_turn_tokens: number;
   ttl_seconds?: number;
 }
 
@@ -2544,6 +2543,14 @@ export class ServerDatabase {
    * Prevents cross-session & cross-instance concurrent bursts from exceeding the daily cap.
    */
   reserveGlobalBudget(input: ReserveGlobalBudgetInput): ReserveGlobalBudgetResult {
+    // §2.4 #1: Fail-closed validation BEFORE starting BEGIN IMMEDIATE transaction.
+    assertValidReservationBounds(
+      input.cost_cap_usd,
+      input.token_cap,
+      input.max_turn_cost_usd,
+      input.max_turn_tokens,
+    );
+
     const now = this.nowIso();
     const usageDay = now.slice(0, 10);
     const expiresAt = addSecondsIso(now, Math.max(5, input.ttl_seconds ?? 120));
@@ -2562,20 +2569,14 @@ export class ServerDatabase {
 
       const actualRow = this.db
         .prepare(
-          `SELECT COUNT(*) AS turn_count,
-                  COALESCE(SUM(total_tokens), 0) AS total_tokens,
-                  COALESCE(SUM(estimated_cost_usd), 0) AS estimated_cost_usd,
-                  COALESCE(MAX(total_tokens), 0) AS max_tokens,
-                  COALESCE(MAX(estimated_cost_usd), 0) AS max_cost_usd
+          `SELECT COALESCE(SUM(total_tokens), 0) AS total_tokens,
+                  COALESCE(SUM(estimated_cost_usd), 0) AS estimated_cost_usd
              FROM llm_usage_logs
             WHERE usage_day = ?`,
         )
         .get(usageDay) as {
-        turn_count: number;
         total_tokens: number;
         estimated_cost_usd: number;
-        max_tokens: number;
-        max_cost_usd: number;
       };
 
       const reservedRow = this.db
@@ -2590,29 +2591,14 @@ export class ServerDatabase {
         reserved_cost_usd: number;
       };
 
-      const actualTurns = Number(actualRow.turn_count);
       const actualCost = Number(actualRow.estimated_cost_usd);
       const actualTokens = Number(actualRow.total_tokens);
       const activeReservedCost = Number(reservedRow.reserved_cost_usd);
       const activeReservedTokens = Number(reservedRow.reserved_tokens);
 
-      // Compute conservative reservation amount:
-      // - If explicitly configured, use exact configured estimate.
-      // - Otherwise, on cold start reserve min(cap, default) so concurrent bursts cannot double-spend;
-      //   once real turns exist today, reserve max observed turn cost/tokens for accurate pacing.
-      const reserveCost =
-        input.estimated_turn_cost_usd !== undefined
-          ? Math.max(0, input.estimated_turn_cost_usd)
-          : actualTurns > 0
-            ? Number(actualRow.max_cost_usd)
-            : Math.min(input.cost_cap_usd, input.default_turn_cost_usd);
-
-      const reserveTokens =
-        input.estimated_turn_tokens !== undefined
-          ? Math.max(0, Math.ceil(input.estimated_turn_tokens))
-          : actualTurns > 0
-            ? Number(actualRow.max_tokens)
-            : Math.min(input.token_cap, input.default_turn_tokens);
+      // §2.4 #2: Strictly reserve the explicit per-turn worst-case upper bound (never MAX(observed)).
+      const reserveCost = input.max_turn_cost_usd;
+      const reserveTokens = input.max_turn_tokens;
 
       const EPS = 1e-12;
       if (
@@ -2690,6 +2676,12 @@ export class ServerDatabase {
   recordLlmUsage(input: RecordLlmUsageInput): { usage_log_id: number; new_tokens_used: number } {
     const now = this.nowIso();
     const usageDay = now.slice(0, 10);
+    const actualTokens = Math.max(0, input.usage.total_tokens);
+    const actualCostUsd = Math.max(0, input.usage.estimated_cost_usd);
+
+    let reservationSnapshot:
+      | { usage_day: string; reserved_tokens: number; reserved_cost_usd: number }
+      | undefined;
 
     this.db.exec('BEGIN IMMEDIATE');
     try {
@@ -2713,9 +2705,9 @@ export class ServerDatabase {
           Math.max(0, input.usage.llm_call_count),
           Math.max(0, input.usage.prompt_tokens),
           Math.max(0, input.usage.completion_tokens),
-          Math.max(0, input.usage.total_tokens),
+          actualTokens,
           Math.max(0, input.usage.latency_ms),
-          Math.max(0, input.usage.estimated_cost_usd),
+          actualCostUsd,
           input.usage.degraded_to_template ? 1 : 0,
           input.is_crisis_session ? 1 : 0,
         );
@@ -2727,7 +2719,7 @@ export class ServerDatabase {
             WHERE id = ? AND probe_id = ? AND initiator_id = ?`,
         )
         .run(
-          Math.max(0, input.usage.total_tokens),
+          actualTokens,
           now,
           input.session_id,
           input.probe_id,
@@ -2735,6 +2727,16 @@ export class ServerDatabase {
         );
 
       if (input.reservation_id) {
+        reservationSnapshot = this.db
+          .prepare(
+            `SELECT usage_day, reserved_tokens, reserved_cost_usd
+               FROM global_budget_reservations
+              WHERE id = ?`,
+          )
+          .get(input.reservation_id) as
+          | { usage_day: string; reserved_tokens: number; reserved_cost_usd: number }
+          | undefined;
+
         this.db
           .prepare(
             `UPDATE global_budget_reservations
@@ -2749,6 +2751,32 @@ export class ServerDatabase {
         .get(input.session_id) as { tokens_used: number } | undefined;
 
       this.db.exec('COMMIT');
+
+      // §2.8: Post-turn overrun observability check (AFTER unconditional COMMIT; never throws or rolls back).
+      if (input.reservation_id && reservationSnapshot) {
+        const reservedCostUsd = Number(reservationSnapshot.reserved_cost_usd);
+        const reservedTokens = Number(reservationSnapshot.reserved_tokens);
+        const EPS = 1e-12;
+        if (actualCostUsd > reservedCostUsd + EPS || actualTokens > reservedTokens) {
+          try {
+            console.error(
+              `[BUDGET_RESERVATION_OVERRUN] ${JSON.stringify({
+                event: 'budget_reservation_overrun',
+                usage_day: reservationSnapshot.usage_day || usageDay,
+                session_id: input.session_id,
+                reservation_id: input.reservation_id,
+                reserved_cost_usd: reservedCostUsd,
+                actual_cost_usd: actualCostUsd,
+                reserved_tokens: reservedTokens,
+                actual_tokens: actualTokens,
+              })}`,
+            );
+          } catch {
+            // Never disrupt return path on logging errors (#4).
+          }
+        }
+      }
+
       return {
         usage_log_id: Number(ins.lastInsertRowid),
         new_tokens_used: Number(sesRow?.tokens_used ?? 0),

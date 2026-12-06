@@ -46,11 +46,10 @@ import type {
 } from './db.js';
 import {
   CLOSING_MESSAGES,
-  DEFAULT_ESTIMATED_TURN_COST_USD,
-  DEFAULT_ESTIMATED_TURN_TOKENS,
   DEFAULT_LEASE_TTL_SECONDS,
   DEFAULT_QUOTA_CONFIG,
   SessionTurnLock,
+  assertValidQuotaConfig,
   evaluatePreTurnQuota,
 } from './quota.js';
 import type {
@@ -288,10 +287,12 @@ export class SessionDialogueService {
     private readonly db: ServerDatabase,
     private readonly options: SessionDialogueOptions = {},
   ) {
-    this.quotaConfig = {
+    const mergedQuota: Partial<QuotaConfig> = {
       ...DEFAULT_QUOTA_CONFIG,
       ...options.quotaConfig,
     };
+    assertValidQuotaConfig(mergedQuota);
+    this.quotaConfig = mergedQuota;
     this.encryptionKey =
       options.historyEncryptionKey ??
       resolveHistoryEncryptionKey({
@@ -596,10 +597,8 @@ export class SessionDialogueService {
         initiator_id: ctx.initiator_id,
         cost_cap_usd: this.quotaConfig.global_daily_cost_cap_usd,
         token_cap: this.quotaConfig.global_daily_token_cap,
-        estimated_turn_cost_usd: this.quotaConfig.estimated_turn_cost_usd,
-        estimated_turn_tokens: this.quotaConfig.estimated_turn_tokens,
-        default_turn_cost_usd: DEFAULT_ESTIMATED_TURN_COST_USD,
-        default_turn_tokens: DEFAULT_ESTIMATED_TURN_TOKENS,
+        max_turn_cost_usd: this.quotaConfig.max_turn_cost_usd,
+        max_turn_tokens: this.quotaConfig.max_turn_tokens,
         ttl_seconds: this.quotaConfig.lease_ttl_seconds ?? DEFAULT_LEASE_TTL_SECONDS,
       });
       if (!reservation.reserved) {

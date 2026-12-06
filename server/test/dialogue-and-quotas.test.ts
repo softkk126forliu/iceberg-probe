@@ -125,6 +125,7 @@ test('Multi-turn context persistence, DB reconstruction equivalence, encrypted d
   const historySecret = 'test-history-secret-key-at-least-32-chars-long-001';
   const srv = createIcebergServer({
     provider,
+    quotaConfig: { max_turn_cost_usd: 0.01, max_turn_tokens: 1_000 },
     historyEncryptionSecret: historySecret,
     nowIso: () => currentTime,
   });
@@ -265,7 +266,11 @@ test('Triple quotas (max_turns, max_tokens, expiry) + global daily cap gracefull
   });
   const srv = createIcebergServer({
     provider: provider1,
-    quotaConfig: { global_daily_cost_cap_usd: 1.0 },
+    quotaConfig: {
+      global_daily_cost_cap_usd: 1.0,
+      max_turn_cost_usd: 0.01,
+      max_turn_tokens: 1_000,
+    },
     nowIso: () => clock,
   });
   const { baseUrl } = await srv.listen(0);
@@ -305,6 +310,7 @@ test('Triple quotas (max_turns, max_tokens, expiry) + global daily cap gracefull
     const bigUsageTape = makeTurnTape(2, 400, 0.0005); // 400*3 + 70 = 1270 tokens > 1000!
     const srvTok = createIcebergServer({
       provider: new MockLLMProvider(bigUsageTape, { strict: false }),
+      quotaConfig: { max_turn_cost_usd: 0.01, max_turn_tokens: 2_000 },
       nowIso: () => clock,
     });
     const tokAddr = await srvTok.listen(0);
@@ -345,6 +351,7 @@ test('Triple quotas (max_turns, max_tokens, expiry) + global daily cap gracefull
     // Case C: Escape valve (0 LLM calls!) + Validity window expiration (410 Gone)
     const srvEsc = createIcebergServer({
       provider: new MockLLMProvider(makeTurnTape(1, 100), { strict: false }),
+      quotaConfig: { max_turn_cost_usd: 0.01, max_turn_tokens: 1_000 },
       nowIso: () => clock,
     });
     const escAddr = await srvEsc.listen(0);
@@ -398,7 +405,11 @@ test('Triple quotas (max_turns, max_tokens, expiry) + global daily cap gracefull
     clock = '2026-12-05T10:00:00.000Z';
     const srvGlobal = createIcebergServer({
       provider: new MockLLMProvider(makeTurnTape(3, 100, 0.01), { strict: false }), // ~$0.04/turn
-      quotaConfig: { global_daily_cost_cap_usd: 0.02 }, // trips after 1st turn!
+      quotaConfig: {
+        global_daily_cost_cap_usd: 0.02,
+        max_turn_cost_usd: 0.02,
+        max_turn_tokens: 400,
+      }, // trips after 1st turn!
       nowIso: () => clock,
     });
     const globAddr = await srvGlobal.listen(0);
@@ -446,7 +457,10 @@ test('Triple quotas (max_turns, max_tokens, expiry) + global daily cap gracefull
 });
 
 test('Migration v3 enforces ternary composite FKs & retention CHECK on new Step 3b tables', () => {
-  const srv = createIcebergServer({ dbPath: ':memory:' });
+  const srv = createIcebergServer({
+    dbPath: ':memory:',
+    quotaConfig: { max_turn_cost_usd: 0.05, max_turn_tokens: 4_000 },
+  });
   try {
     const initA = srv.db.createInitiatorWithKey({ display_name: 'Alice' });
     const initB = srv.db.createInitiatorWithKey({ display_name: 'Bob' });

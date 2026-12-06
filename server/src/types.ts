@@ -307,10 +307,10 @@ export interface QuotaConfig {
   global_daily_cost_cap_usd: number;
   global_daily_token_cap: number;
   history_retention_hours: number;
-  /** Optional explicit per-turn cost reservation for atomic global budget admission. */
-  estimated_turn_cost_usd?: number;
-  /** Optional explicit per-turn token reservation for atomic global budget admission. */
-  estimated_turn_tokens?: number;
+  /** 单轮最坏成本上界（USD）。必填，语义是 HARD UPPER BOUND，不是估计值。 */
+  max_turn_cost_usd: number;
+  /** 单轮最坏 token 上界。必填，语义是 HARD UPPER BOUND，不是估计值。 */
+  max_turn_tokens: number;
   /** Shared DB session turn lease TTL in seconds (default 120s). */
   lease_ttl_seconds?: number;
 }

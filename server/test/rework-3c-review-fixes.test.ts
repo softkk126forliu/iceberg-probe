@@ -79,6 +79,7 @@ function makeMockProvider(labelFactory: (turnIndex: number) => string) {
 test('Group A (#1): preview returns state_version; submit rejects missing (400) & stale after new turn (409); matching version commits exact preview', async () => {
   const srv = createIcebergServer({
     provider: makeMockProvider((n) => `核心诉求版本_${n}`),
+    quotaConfig: { max_turn_cost_usd: 0.01, max_turn_tokens: 1_000 },
   });
   const { baseUrl } = await srv.listen(0);
 
@@ -221,6 +222,7 @@ test('Group B (#2): Brief becomes immediately invisible after expires_at (even 2
   let clock = '2026-12-05T10:00:00.000Z';
   const srv = createIcebergServer({
     provider: makeMockProvider(() => '核心诉求：有效期窗口精确截止'),
+    quotaConfig: { max_turn_cost_usd: 0.01, max_turn_tokens: 1_000 },
     deliveryRetentionDays: 14, // expires_at = 2026-12-19T10:00:00Z, purge_after = 2026-12-20T10:00:00Z
     nowIso: () => clock,
   });
@@ -346,6 +348,7 @@ test('Group C (#3): Search pushes probe_id/time/keyword/expires_at to SQL and en
       idx += 1;
       return `核心诉求_${idx}：聚焦${kw}与资源边界`;
     }),
+    quotaConfig: { max_turn_cost_usd: 0.01, max_turn_tokens: 1_000 },
     nowIso: () => clock,
   });
   const { baseUrl } = await srv.listen(0);
