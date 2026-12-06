@@ -102,6 +102,7 @@ test('Closed loop: unapproved invisible (404), per-node edit (R16) & hide, R10 n
 
   const srv = createIcebergServer({
     provider,
+    quotaConfig: { max_turn_cost_usd: 0.01, max_turn_tokens: 1_000 },
     deliveryRetentionDays: 14,
     nowIso: () => clock,
   });
@@ -337,6 +338,7 @@ test('Hidden-node existence side-channel immunity (§5 #4): initiator briefs are
   // Server 1: Session WITHOUT any hidden nodes
   const srvClean = createIcebergServer({
     provider: makeRichNodeProvider(sharedNodes),
+    quotaConfig: { max_turn_cost_usd: 0.01, max_turn_tokens: 1_000 },
     nowIso: () => fixedClock,
   });
   // Server 2: Session WITH 2 extra hidden nodes (inserted BEFORE and AFTER the shared nodes!)
@@ -346,6 +348,7 @@ test('Hidden-node existence side-channel immunity (§5 #4): initiator briefs are
       ...sharedNodes,
       { kind: 'defense_shell', label: '隐藏防御壳：回避型防御姿态', user_quote: '原话3', confidence: 70 },
     ]),
+    quotaConfig: { max_turn_cost_usd: 0.01, max_turn_tokens: 1_000 },
     nowIso: () => fixedClock,
   });
 
@@ -421,7 +424,10 @@ test('PII detection & pending_pii_review gate (§5 #5, #6) + R7 workplace double
     },
   ]);
 
-  const srv = createIcebergServer({ provider });
+  const srv = createIcebergServer({
+    provider,
+    quotaConfig: { max_turn_cost_usd: 0.01, max_turn_tokens: 1_000 },
+  });
   const { baseUrl } = await srv.listen(0);
 
   try {
@@ -590,7 +596,10 @@ test('PII detection & pending_pii_review gate (§5 #5, #6) + R7 workplace double
 });
 
 test('Migration v4 enforces ternary composite FKs & retention CHECK on Step 3c tables', () => {
-  const srv = createIcebergServer({ dbPath: ':memory:' });
+  const srv = createIcebergServer({
+    dbPath: ':memory:',
+    quotaConfig: { max_turn_cost_usd: 0.01, max_turn_tokens: 1_000 },
+  });
   try {
     const initA = srv.db.createInitiatorWithKey({ display_name: 'Alice' });
     const initB = srv.db.createInitiatorWithKey({ display_name: 'Bob' });
@@ -658,7 +667,10 @@ test('WYSIWYG preview === approved brief, R6 guardrails sanitize edited labels, 
     },
   ]);
 
-  const srv = createIcebergServer({ provider });
+  const srv = createIcebergServer({
+    provider,
+    quotaConfig: { max_turn_cost_usd: 0.01, max_turn_tokens: 1_000 },
+  });
   const { baseUrl } = await srv.listen(0);
 
   try {

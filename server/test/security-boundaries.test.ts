@@ -28,7 +28,10 @@ async function httpJson(
 
 test('Short-link first-access binding: concurrent first access allows exactly 1 winner, 2nd/forwarded rejected, session bound', async () => {
   let currentTime = '2026-12-05T10:00:00.000Z';
-  const srv = createIcebergServer({ nowIso: () => currentTime });
+  const srv = createIcebergServer({
+    quotaConfig: { max_turn_cost_usd: 0.01, max_turn_tokens: 1_000 },
+    nowIso: () => currentTime,
+  });
   const { baseUrl } = await srv.listen(0);
 
   try {
@@ -123,7 +126,9 @@ test('Short-link first-access binding: concurrent first access allows exactly 1 
 });
 
 test('Short-link revocation and probe revocation take effect immediately with no caching', async () => {
-  const srv = createIcebergServer();
+  const srv = createIcebergServer({
+    quotaConfig: { max_turn_cost_usd: 0.01, max_turn_tokens: 1_000 },
+  });
   const { baseUrl } = await srv.listen(0);
 
   try {
@@ -184,7 +189,9 @@ test('Short-link revocation and probe revocation take effect immediately with no
 });
 
 test('Uniform 404 anti-existence-leakage, credential rotation/revocation, and complete clean audit trail', async () => {
-  const srv = createIcebergServer();
+  const srv = createIcebergServer({
+    quotaConfig: { max_turn_cost_usd: 0.01, max_turn_tokens: 1_000 },
+  });
   const { baseUrl } = await srv.listen(0);
 
   try {

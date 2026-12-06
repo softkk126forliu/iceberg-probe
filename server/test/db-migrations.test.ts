@@ -76,6 +76,8 @@ test('C-2: openSqliteDatabase separates node:sqlite load errors from filesystem/
         ...process.env,
         ICEBERG_DB_PATH: badPath,
         ICEBERG_HISTORY_ENCRYPTION_SECRET: 'test-valid-32-char-secret-for-c2-error-check-0001',
+        ICEBERG_MAX_TURN_COST_USD: '0.05',
+        ICEBERG_MAX_TURN_TOKENS: '4000',
         PORT: '0',
       },
       encoding: 'utf8',

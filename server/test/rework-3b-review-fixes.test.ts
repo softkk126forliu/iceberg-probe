@@ -147,7 +147,10 @@ test('Group A (#5): Crisis scrub unconditionally wipes nodes/history/deliverable
     },
   });
 
-  const srv = createIcebergServer({ provider });
+  const srv = createIcebergServer({
+    provider,
+    quotaConfig: { max_turn_cost_usd: 0.004, max_turn_tokens: 400 },
+  });
   srvRef = srv;
   const { baseUrl } = await srv.listen(0);
 
@@ -328,7 +331,10 @@ test('Group A (#5): Crisis scrub unconditionally wipes nodes/history/deliverable
 // Group A (#7): commitClosureOnly Never Returns Fake 200 completed on Conflict
 // ============================================================================
 test('Group A (#7): Escape valve & pre-turn quota convergence return 409 (NOT fake 200 completed) on version conflict', async () => {
-  const srv = createIcebergServer({ provider: makeDeterministicProvider() });
+  const srv = createIcebergServer({
+    provider: makeDeterministicProvider(),
+    quotaConfig: { max_turn_cost_usd: 0.004, max_turn_tokens: 400 },
+  });
   const { baseUrl } = await srv.listen(0);
 
   try {
@@ -455,6 +461,7 @@ test('Group B (#1): Upgrading v2 DB with legacy sessions to v3 backfills runtime
       dbPath,
       historyEncryptionSecret: VALID_TEST_SECRET,
       provider: makeDeterministicProvider(),
+      quotaConfig: { max_turn_cost_usd: 0.004, max_turn_tokens: 400 },
       nowIso: () => '2026-12-05T10:05:00.000Z',
     });
     const { baseUrl } = await srv.listen(0);
@@ -535,7 +542,10 @@ test('Group B (#2): In-flight probe revocation rejects normal commit with unifor
     },
   });
 
-  const srv = createIcebergServer({ provider });
+  const srv = createIcebergServer({
+    provider,
+    quotaConfig: { max_turn_cost_usd: 0.004, max_turn_tokens: 400 },
+  });
   const { baseUrl } = await srv.listen(0);
 
   try {
@@ -658,6 +668,8 @@ test('Group C (#3): 10 concurrent distinct sessions strictly respect global dail
     quotaConfig: {
       global_daily_cost_cap_usd: COST_CAP,
       global_daily_token_cap: TOKEN_CAP,
+      max_turn_cost_usd: 0.004,
+      max_turn_tokens: 400,
     },
     nowIso: () => '2026-12-05T12:00:00.000Z',
   });
@@ -749,6 +761,7 @@ test('Group C (#4): Failed state commit still records real LLM usage, and shared
       dbPath,
       historyEncryptionSecret: VALID_TEST_SECRET,
       provider: providerA,
+      quotaConfig: { max_turn_cost_usd: 0.008, max_turn_tokens: 500 },
       nowIso: () => '2026-12-05T14:00:00.000Z',
     });
     dbForBump = srv1.db;
@@ -810,12 +823,14 @@ test('Group C (#4): Failed state commit still records real LLM usage, and shared
         dbPath,
         historyEncryptionSecret: VALID_TEST_SECRET,
         provider: providerB1,
+        quotaConfig: { max_turn_cost_usd: 0.004, max_turn_tokens: 400 },
         nowIso: () => '2026-12-05T14:05:00.000Z',
       });
       const inst2 = createIcebergServer({
         dbPath,
         historyEncryptionSecret: VALID_TEST_SECRET,
         provider: providerB2,
+        quotaConfig: { max_turn_cost_usd: 0.004, max_turn_tokens: 400 },
         nowIso: () => '2026-12-05T14:05:00.000Z',
       });
       const bAddr1 = await inst1.listen(0);
@@ -882,7 +897,11 @@ test('Group D (#6): Persistent DB rejects missing/short secret; :memory: allows 
   try {
     // 1. Persistent path + missing secret -> throws InvalidEncryptionConfigError
     assert.throws(
-      () => createIcebergServer({ dbPath }),
+      () =>
+        createIcebergServer({
+          dbPath,
+          quotaConfig: { max_turn_cost_usd: 0.004, max_turn_tokens: 400 },
+        }),
       (err: unknown) =>
         err instanceof InvalidEncryptionConfigError &&
         err.message.includes('ICEBERG_HISTORY_ENCRYPTION_SECRET') &&
@@ -891,7 +910,12 @@ test('Group D (#6): Persistent DB rejects missing/short secret; :memory: allows 
 
     // 2. Persistent path + too-short secret -> throws InvalidEncryptionConfigError
     assert.throws(
-      () => createIcebergServer({ dbPath, historyEncryptionSecret: 'short-key-123' }),
+      () =>
+        createIcebergServer({
+          dbPath,
+          historyEncryptionSecret: 'short-key-123',
+          quotaConfig: { max_turn_cost_usd: 0.004, max_turn_tokens: 400 },
+        }),
       InvalidEncryptionConfigError,
     );
 
@@ -902,7 +926,13 @@ test('Group D (#6): Persistent DB rejects missing/short secret; :memory: allows 
     delete cleanEnv.ICEBERG_HISTORY_ENCRYPTION_SECRET;
     try {
       execFileSync(process.execPath, [SERVER_ENTRY_JS], {
-        env: { ...cleanEnv, ICEBERG_DB_PATH: dbPath, PORT: '0' },
+        env: {
+          ...cleanEnv,
+          ICEBERG_DB_PATH: dbPath,
+          ICEBERG_MAX_TURN_COST_USD: '0.004',
+          ICEBERG_MAX_TURN_TOKENS: '400',
+          PORT: '0',
+        },
         encoding: 'utf8',
         stdio: ['ignore', 'pipe', 'pipe'],
       });
@@ -915,7 +945,11 @@ test('Group D (#6): Persistent DB rejects missing/short secret; :memory: allows 
     assert.match(cliStderr, /ICEBERG_HISTORY_ENCRYPTION_SECRET/);
 
     // 4. Explicit :memory: + missing secret -> allowed!
-    const memSrv = createIcebergServer({ dbPath: ':memory:', provider: makeDeterministicProvider() });
+    const memSrv = createIcebergServer({
+      dbPath: ':memory:',
+      provider: makeDeterministicProvider(),
+      quotaConfig: { max_turn_cost_usd: 0.004, max_turn_tokens: 400 },
+    });
     await memSrv.close();
 
     // 5. Persistent path + same 32+ char secret across TWO server restarts -> decrypts Turn 1 history cleanly!
@@ -924,6 +958,7 @@ test('Group D (#6): Persistent DB rejects missing/short secret; :memory: allows 
       dbPath,
       historyEncryptionSecret: VALID_TEST_SECRET,
       provider: makeDeterministicProvider(),
+      quotaConfig: { max_turn_cost_usd: 0.004, max_turn_tokens: 400 },
     });
     const addr1 = await srvBoot1.listen(0);
     let sessionId = '';
@@ -957,6 +992,7 @@ test('Group D (#6): Persistent DB rejects missing/short secret; :memory: allows 
       dbPath,
       historyEncryptionSecret: VALID_TEST_SECRET,
       provider: providerBoot2,
+      quotaConfig: { max_turn_cost_usd: 0.004, max_turn_tokens: 400 },
     });
     const addr2 = await srvBoot2.listen(0);
     try {
