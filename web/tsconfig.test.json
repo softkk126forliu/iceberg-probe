@@ -13,6 +13,7 @@
   "include": [
     "src/api/**/*.ts",
     "src/state/**/*.ts",
+    "src/initiator/**/*.ts",
     "test/**/*.ts"
   ]
 }

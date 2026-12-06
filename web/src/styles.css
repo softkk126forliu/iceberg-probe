@@ -332,26 +332,6 @@ textarea {
   word-break: break-word;
 }
 
-.confidence-row {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 12px;
-  margin-bottom: 8px;
-  font-size: 0.84rem;
-}
-
-.confidence-row input[type='range'] {
-  flex: 1;
-  max-width: 180px;
-}
-
-.local-tag {
-  color: var(--accent);
-  font-size: 0.78rem;
-  margin-left: 4px;
-}
-
 .node-actions-row {
   display: flex;
   flex-wrap: wrap;

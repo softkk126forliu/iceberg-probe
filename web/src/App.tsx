@@ -524,16 +524,6 @@ export function App() {
     }));
   }, []);
 
-  const handleChangeNodeConfidence = useCallback((nodeKey: string, confidence: number) => {
-    setStagedNodeEdits((prev) => ({
-      ...prev,
-      [nodeKey]: {
-        ...prev[nodeKey],
-        stagedConfidence: confidence,
-      },
-    }));
-  }, []);
-
   const handleRequestPreview = useCallback(
     async (
       input: ApprovalPreviewInput,
@@ -621,10 +611,9 @@ export function App() {
         setStagedNodeEdits((prev) => {
           const next: Record<string, StagedNodeEdit> = {};
           for (const [k, v] of Object.entries(prev)) {
-            if (v.deleted || v.stagedConfidence !== undefined) {
+            if (v.deleted) {
               next[k] = {
                 deleted: v.deleted,
-                stagedConfidence: v.stagedConfidence,
               };
             }
           }
@@ -810,7 +799,6 @@ export function App() {
         nodes={effectiveNodes}
         onEditLabel={handleEditNodeLabel}
         onToggleDelete={handleToggleDeleteNode}
-        onChangeConfidence={handleChangeNodeConfidence}
         onClose={() => setDrawerOpen(false)}
       />
 

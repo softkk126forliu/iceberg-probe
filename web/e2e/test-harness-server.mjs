@@ -246,6 +246,27 @@ const controlServer = createServer(async (req, res) => {
     return;
   }
 
+  if (req.method === 'POST' && url.pathname === '/__e2e/seed-initiator') {
+    const chunks = [];
+    for await (const c of req) chunks.push(c);
+    const body = chunks.length > 0 ? JSON.parse(Buffer.concat(chunks).toString('utf8')) : {};
+
+    const init = iceberg.db.createInitiatorWithKey({
+      display_name: body.display_name || 'Step4b Initiator',
+      role_context: body.role_context || 'coach',
+    });
+
+    res.writeHead(200, { 'Content-Type': 'application/json' });
+    res.end(
+      JSON.stringify({
+        initiator_id: init.initiator.id,
+        initiator_api_key: init.api_key,
+        credential_id: init.credential_id,
+      }),
+    );
+    return;
+  }
+
   if (req.method === 'POST' && url.pathname === '/__e2e/seed-probe') {
     const chunks = [];
     for await (const c of req) chunks.push(c);

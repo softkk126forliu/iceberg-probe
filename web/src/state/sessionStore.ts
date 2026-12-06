@@ -5,8 +5,6 @@
  *  - Server `POST /turns` accepts only `{ text }`; mid-dialogue node edits are staged strictly in
  *    browser memory and submitted via `node_decisions` during approval.
  *  - Server `node_decisions[]` allowlist is `{ node_key, share_approved, edited_label? }`.
- *    Local confidence slider adjustments are kept in memory for drawer review (documented in
- *    `open_questions` because the server DTO does not currently accept `confidence`).
  *  - Default opt-out (§5.3): EVERY node starts with `share_approved: false` (including
  *    `defense_shell` per R10) unless explicitly checked by the respondent.
  */
@@ -24,7 +22,6 @@ import {
 export interface StagedNodeEdit {
   editedLabel?: string;
   deleted?: boolean;
-  stagedConfidence?: number;
 }
 
 export interface EffectiveNodeView {
@@ -32,7 +29,6 @@ export interface EffectiveNodeView {
   node_type: IcebergNodeType;
   server_label: string;
   label: string;
-  server_confidence: number;
   confidence: number;
   status: NodeStatus;
   source: NodeSource;
@@ -40,7 +36,6 @@ export interface EffectiveNodeView {
   r10_notice: string | null;
   is_deleted: boolean;
   has_local_label_edit: boolean;
-  has_local_confidence_edit: boolean;
 }
 
 export const NODE_TYPE_LABELS: Record<IcebergNodeType, string> = {
@@ -78,15 +73,10 @@ export function computeEffectiveNodes(
     const hasLocalLabelEdit =
       trimmedEdit !== undefined && trimmedEdit.length > 0 && trimmedEdit !== node.label;
     const isDeleted = edit?.deleted === true;
-    const hasLocalConfidenceEdit =
-      edit?.stagedConfidence !== undefined && edit.stagedConfidence !== node.confidence;
 
     const effectiveLabel = hasLocalLabelEdit ? trimmedEdit : node.label;
-    const effectiveConfidence = hasLocalConfidenceEdit
-      ? edit.stagedConfidence!
-      : node.confidence;
 
-    const hasAnyLocalChange = hasLocalLabelEdit || isDeleted || hasLocalConfidenceEdit;
+    const hasAnyLocalChange = hasLocalLabelEdit || isDeleted;
     const effectiveVersion = hasAnyLocalChange ? node.version + 1 : node.version;
     const effectiveSource: NodeSource = hasAnyLocalChange ? 'user_edit' : node.source;
     const effectiveStatus: NodeStatus = isDeleted
@@ -100,15 +90,13 @@ export function computeEffectiveNodes(
       node_type: node.node_type,
       server_label: node.label,
       label: effectiveLabel,
-      server_confidence: node.confidence,
-      confidence: effectiveConfidence,
+      confidence: node.confidence,
       status: effectiveStatus,
       source: effectiveSource,
       version: effectiveVersion,
       r10_notice: node.r10_notice,
       is_deleted: isDeleted,
       has_local_label_edit: hasLocalLabelEdit,
-      has_local_confidence_edit: hasLocalConfidenceEdit,
     };
   });
 }
