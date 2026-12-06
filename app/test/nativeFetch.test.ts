@@ -203,3 +203,68 @@ test('§5.2 #5, #6, #7: mid-flight abort rejects immediately and discards late n
   // Timeout check (no abort, native hangs past 60ms)
   await assert.rejects(() => fetchFn('/api/probes/p_timeout'), TypeError);
 });
+
+test('§5.2 #4 (PR #11 Rework #5): unconditionally overrides caller Cache-Control/Pragma headers and init.cache modes with strict no-store', async () => {
+  const capturedCalls: CapacitorHttpRequestOptions[] = [];
+
+  const fetchFn = createNativeFetch({
+    apiOrigin: TEST_ORIGIN,
+    currentAppOrigin: 'https://localhost',
+    originalFetch: async () => new Response(),
+    getHttpPlugin: () => ({
+      async request(opts) {
+        capturedCalls.push(opts);
+        return { status: 200, data: '{"ok":true}' };
+      },
+    }),
+  });
+
+  const cacheModes: Array<RequestCache | undefined> = [
+    undefined,
+    'default',
+    'reload',
+    'force-cache',
+    'only-if-cached',
+    'no-cache',
+    'no-store',
+  ];
+
+  for (const mode of cacheModes) {
+    await fetchFn('/api/usage', {
+      method: 'GET',
+      headers: {
+        'Cache-Control': 'public, max-age=60',
+        Pragma: 'cache',
+        Authorization: 'Bearer icb_test_cache_override',
+      },
+      ...(mode !== undefined ? { cache: mode } : {}),
+    });
+  }
+
+  // Also verify lowercase `cache-control` / `pragma` carried inside a `Request` object are stripped
+  const reqObj = new Request('https://localhost/api/probes', {
+    headers: {
+      'cache-control': 'max-age=3600',
+      pragma: 'public',
+    },
+  });
+  await fetchFn(reqObj);
+
+  assert.equal(capturedCalls.length, cacheModes.length + 1);
+  for (const call of capturedCalls) {
+    const headers = call.headers ?? {};
+    const keys = Object.keys(headers);
+    assert.deepEqual(
+      keys.filter((k) => k.toLowerCase() === 'cache-control'),
+      ['Cache-Control'],
+    );
+    assert.deepEqual(
+      keys.filter((k) => k.toLowerCase() === 'pragma'),
+      ['Pragma'],
+    );
+    assert.equal(headers['Cache-Control'], 'no-store, no-cache, must-revalidate');
+    assert.equal(headers.Pragma, 'no-cache');
+    assert.ok(!JSON.stringify(headers).includes('max-age'));
+  }
+});
+

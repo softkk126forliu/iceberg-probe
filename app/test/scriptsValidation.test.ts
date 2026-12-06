@@ -3,6 +3,7 @@ import {
   existsSync,
   mkdirSync,
   mkdtempSync,
+  readdirSync,
   readFileSync,
   rmSync,
   symlinkSync,
@@ -30,6 +31,7 @@ interface SyncWebModule {
 }
 
 interface VerifyManifestModule {
+  ALLOWED_ANDROID_PERMISSIONS: ReadonlySet<string>;
   FORBIDDEN_ANDROID_PERMISSION_SUFFIXES: readonly string[];
   verifyAndroidManifestContent(xml: string): {
     permissions: string[];
@@ -202,3 +204,116 @@ test('§8.2: verifyAndroidManifest passes real manifest and rejects forbidden pe
   </manifest>`;
   assert.throws(() => verifyAndroidManifestContent(cleartextTrueXml), /usesCleartextTraffic/);
 });
+
+test('§8.2 (PR #11 Rework #4): ALLOWED_ANDROID_PERMISSIONS strictly equals [android.permission.INTERNET] and rejects ACCESS_NETWORK_STATE', async () => {
+  const { ALLOWED_ANDROID_PERMISSIONS, verifyAndroidManifestContent } = await manifestModPromise;
+  assert.deepEqual([...ALLOWED_ANDROID_PERMISSIONS], ['android.permission.INTERNET']);
+
+  const extraPermXml = `<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <uses-permission android:name="android.permission.INTERNET" />
+    <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
+    <application android:usesCleartextTraffic="false"></application>
+  </manifest>`;
+  assert.throws(
+    () => verifyAndroidManifestContent(extraPermXml),
+    /Disallowed Android permission/,
+  );
+});
+
+test('§8 (PR #11 Rework #1 & #2): all AndroidManifest & res XML @color/@string/@style/@drawable/@mipmap/@xml references exist and ExampleInstrumentedTest matches applicationId', () => {
+  const mainRoot = resolve(appRoot, 'android', 'app', 'src', 'main');
+  const resRoot = join(mainRoot, 'res');
+
+  // Collect all defined value resources (<color>, <string>, <style>) across res/values/*.xml
+  const definedValues = {
+    color: new Set<string>(),
+    string: new Set<string>(),
+    style: new Set<string>(),
+  };
+  const valuesDir = join(resRoot, 'values');
+  for (const file of readdirSync(valuesDir)) {
+    if (!file.endsWith('.xml')) continue;
+    const xml = readFileSync(join(valuesDir, file), 'utf8');
+    for (const m of xml.matchAll(/<(color|string|style)\s+name="([^"]+)"/g)) {
+      const kind = m[1] as 'color' | 'string' | 'style';
+      definedValues[kind].add(m[2]!);
+    }
+  }
+
+  // Collect file-backed resources (@drawable, @mipmap, @xml) across res/<type>*/
+  const definedFileResources = {
+    drawable: new Set<string>(),
+    mipmap: new Set<string>(),
+    xml: new Set<string>(),
+  };
+  for (const dirName of readdirSync(resRoot)) {
+    for (const kind of ['drawable', 'mipmap', 'xml'] as const) {
+      if (dirName === kind || dirName.startsWith(`${kind}-`)) {
+        for (const f of readdirSync(join(resRoot, dirName))) {
+          const base = f.replace(/\.(?:9\.png|png|webp|jpg|jpeg|xml)$/i, '');
+          definedFileResources[kind].add(base);
+        }
+      }
+    }
+  }
+
+  // Scan AndroidManifest.xml + all XML files under res/ for `@type/name` references
+  const xmlFilesToScan = [join(mainRoot, 'AndroidManifest.xml')];
+  for (const sub of readdirSync(resRoot)) {
+    const subDir = join(resRoot, sub);
+    for (const f of readdirSync(subDir)) {
+      if (f.endsWith('.xml')) {
+        xmlFilesToScan.push(join(subDir, f));
+      }
+    }
+  }
+
+  const refRegex = /@(color|string|style|drawable|mipmap|xml)\/([A-Za-z0-9_.]+)/g;
+  for (const xmlFile of xmlFilesToScan) {
+    const content = readFileSync(xmlFile, 'utf8').replace(/<!--[\s\S]*?-->/g, '');
+    for (const ref of content.matchAll(refRegex)) {
+      const type = ref[1] as 'color' | 'string' | 'style' | 'drawable' | 'mipmap' | 'xml';
+      const name = ref[2]!;
+      const exists =
+        type === 'color' || type === 'string' || type === 'style'
+          ? definedValues[type].has(name)
+          : definedFileResources[type].has(name);
+      assert.equal(
+        exists,
+        true,
+        `Unresolved Android resource reference @${type}/${name} in ${xmlFile}`,
+      );
+    }
+  }
+
+  // Explicitly confirm the 3 theme colors exist
+  assert.equal(definedValues.color.has('colorPrimary'), true);
+  assert.equal(definedValues.color.has('colorPrimaryDark'), true);
+  assert.equal(definedValues.color.has('colorAccent'), true);
+
+  // Verify instrumented test package assertion matches app/build.gradle applicationId
+  const buildGradle = readFileSync(resolve(appRoot, 'android', 'app', 'build.gradle'), 'utf8');
+  const appIdMatch = buildGradle.match(/\bapplicationId\s+"([^"]+)"/);
+  assert.ok(appIdMatch?.[1]);
+
+  const instrumentedTestJava = readFileSync(
+    resolve(
+      appRoot,
+      'android',
+      'app',
+      'src',
+      'androidTest',
+      'java',
+      'com',
+      'getcapacitor',
+      'myapp',
+      'ExampleInstrumentedTest.java',
+    ),
+    'utf8',
+  );
+  assert.ok(
+    instrumentedTestJava.includes(`assertEquals("${appIdMatch![1]}", appContext.getPackageName())`),
+    `ExampleInstrumentedTest.java must assert applicationId "${appIdMatch![1]}"`,
+  );
+});
+

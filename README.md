@@ -13,9 +13,9 @@ iceberg-probe/
 ├── packages/
 │   └── agent-core/          # Step 1: 纯 TypeScript 六层智能体内核（零黑盒框架依赖，97 单测）
 ├── evals/                   # Step 2: 离线轨迹与对抗评测套件（A/B/C 三集 + 4-Persona 冒烟，15 单测）
-├── server/                  # Step 3a/3b/3c: node:sqlite + HTTP 服务端（租户隔离/一次性短链/核准状态机，32 单测）
+├── server/                  # Step 3a/3b/3c: node:sqlite + HTTP 服务端（租户隔离/一次性短链/核准状态机，36 单测）
 ├── web/                     # Step 4a/4b: 移动端优先双角色前端（受访端 + 发起人工作台 + 精简 X-Ray，6 单测 + 35 E2E）
-├── app/                     # Step 5: Capacitor 6 Android 原生壳、CapacitorHttp 适配层与模拟桥 E2E（20 单测 + 13 E2E）
+├── app/                     # Step 5: Capacitor 6 Android 原生壳、CapacitorHttp 适配层与模拟桥 E2E（23 单测 + 13 E2E）
 │   ├── android/             # Capacitor 生成的 Android 原生工程（仅申请 INTERNET，禁明文 HTTP）
 │   ├── scripts/             # sync-web.mjs（资产同步 + SHA-256 清单 + CSP 断言）与 AndroidManifest 权限校验
 │   ├── src/                 # httpAdapter / nativeFetch / deepLink / shareBridge / runtimeBoot
@@ -62,12 +62,12 @@ npm run verify
 
 # 分项执行
 npm run typecheck                             # 全仓 TypeScript 严格类型检查
-npm test                                      # workspaces 单测（agent-core 97 + server 32 + web 6 + app 20 = 155）
+npm test                                      # workspaces 单测（agent-core 97 + server 36 + web 6 + app 23 = 162）
 npm run test:evals                            # 评测套件单测（15 条）
 node app/scripts/sync-web.mjs                 # 同步 web/dist -> app/www 并生成 __app/manifest.json
 node app/scripts/sync-web.mjs --verify        # 独立校验 app/www 文件完整性与 SHA-256 清单
-node app/scripts/verify-android-manifest.mjs  # 校验 Android 最小权限白名单与禁明文 HTTP 配置
-npx playwright test                           # 全量 E2E（Step 4a 15 + Step 4b 20 + Step 5 App 壳 13 = 48）
+node app/scripts/verify-android-manifest.mjs  # 校验 Android 严格单权限白名单（仅 INTERNET）与禁明文 HTTP
+npm run test:e2e                              # 构建 + 同步 + 全量 E2E（Step 4a 15 + Step 4b 20 + Step 5 App 壳 13 = 48）
 ```
 
 ---
@@ -102,7 +102,12 @@ GitHub Actions 工作流 `.github/workflows/build-android.yml` 在每次 `push`�
 
 ## 5. 已知限制（Known Limitations）
 
-1. **运行态（Warm）`/s/:token` 短链重入**：冷启动 `/s/:token` 已完整支持兑换与地址栏擦除；若 App 已处于受访端挂载态时通过系统收到新的 `/s/:token` 链接，为避免改动 `web/src/**` 或在未重挂载情况下把短链令牌滞留于 `location.href`，当前版本对运行态 `/s/:token` 不做静默覆盖（详见 `TASK_step5-report.md` `open_questions` #1；运行态 `/initiator/**` 则已通过 `replaceState + popstate` 完整支持）。
-2. **不支持纯离线 / 客户端直连 LLM（BYOK）模式**：遵循「前端与 APK 不持有 OpenRouter API Key」的安全基线，所有模型推理与护栏审计均在受控服务端完成。
-3. **观察者自查通道（`/observer`）不在 APK 内开放**：`/observer` 属于项目负责人开发自查用的非产品功能，在 Android 壳内冷启动、直接路由与运行态深链均会被静默重定向回受访端根路径 `/`。
-4. **单轮未核准感知日志不向发起端开放**：X-Ray 透视台仅展示已核准简报公开收敛信号与账户级用量汇总，不暴露受访者未核准的单轮防御姿态判别或护栏拦截原文。
+1. **APK 深链仅注册自定义 Scheme（未注册 HTTPS App Links）**：
+   - 当前 `AndroidManifest.xml` 仅声明自定义协议 `icebergprobe://app`（覆盖 `/`、`/s/*`、`/initiator`、`/initiator/*`），**未注册** `https://` App Links；
+   - 因此从发起人工作台复制或二维码分享出的 `https://<host>/s/<token>` 受访端短链在手机上点击后会**由系统浏览器直接打开 Web 受访端**，**不会**自动唤起本 APK；
+   - `/observer` 在任何入口下均永不进入 APK 可达路径；
+   - 若未来需要支持点击 `https://` 短链直接唤起 APK（Android App Links），前置条件包括：确定正式生产域名、在该域名服务端托管签名指纹文件 `/.well-known/assetlinks.json`、为 `<intent-filter>` 开启 `android:autoVerify="true"`，并重新复核 Step 4a 一次性短链令牌零残留契约。
+2. **运行态（Warm）`/s/:token` 短链重入**：通过自定义 scheme 冷启动 `icebergprobe://app/s/:token` 已完整支持兑换与地址栏即时擦除；若 App 已处于受访端挂载态时收到新的 `/s/:token` 链接，为避免改动 `web/src/**` 或在未重挂载情况下把短链令牌滞留于 `location.href`，当前版本对运行态 `/s/:token` 不做静默覆盖（详见 `TASK_step5-report.md` `open_questions` #1；运行态 `icebergprobe://app/initiator/**` 已通过 `replaceState + popstate` 完整支持）。
+3. **不支持纯离线 / 客户端直连 LLM（BYOK）模式**：遵循「前端与 APK 不持有 OpenRouter API Key」的安全基线，所有模型推理与护栏审计均在受控服务端完成；服务端 CLI 启动须显式注入 `ICEBERG_MAX_TURN_COST_USD` 与 `ICEBERG_MAX_TURN_TOKENS` 单轮硬上界环境变量。
+4. **观察者自查通道（`/observer`）不在 APK 内开放**：`/observer` 属于项目负责人开发自查用的非产品功能，在 Android 壳内冷启动、直接路由与运行态深链均会被静默重定向回受访端根路径 `/`。
+5. **单轮未核准感知日志不向发起端开放**：X-Ray 透视台仅展示已核准简报公开收敛信号与账户级用量汇总，不暴露受访者未核准的单轮防御姿态判别或护栏拦截原文。

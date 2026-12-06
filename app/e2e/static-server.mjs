@@ -10,6 +10,11 @@
  *  - `upstreamApiServer` (`APP_SHELL_UPSTREAM_PORT`, default 4188) runs the real unmodified
  *    `@iceberg/server` (`createIcebergServer` + `createRequestHandler`) on a separate port,
  *    reachable ONLY by the Node-side fake CapacitorHttp bridge.
+ *  - Explicitly configures `quotaConfig.{max_turn_cost_usd, max_turn_tokens}`
+ *    (`E2E_APP_SHELL_MAX_TURN_COST_USD` / `E2E_APP_SHELL_MAX_TURN_TOKENS`, default `0.01 / 4000`):
+ *    values MUST be >= mock provider single-turn worst-case spend (~240 tokens / $0.0005) and
+ *    <= `global_daily_*_cap` ($5.0 / 2,000,000), otherwise either `[BUDGET_RESERVATION_OVERRUN]`
+ *    alerts spam stderr or `createIcebergServer()` throws `InvalidQuotaConfigError` at startup.
  *  - `controlServer` (`APP_SHELL_CONTROL_PORT`, default 4189) provides fixture seeding endpoints.
  */
 
@@ -323,11 +328,17 @@ if (isMain) {
   const controlPort = Number(process.env.E2E_APP_SHELL_CONTROL_PORT || 4189);
   const publicApiOrigin =
     process.env.ICEBERG_API_ORIGIN || 'https://api.iceberg-probe.example';
+  const maxTurnCostUsd = Number(process.env.E2E_APP_SHELL_MAX_TURN_COST_USD || 0.01);
+  const maxTurnTokens = Number(process.env.E2E_APP_SHELL_MAX_TURN_TOKENS || 4000);
 
   const iceberg = createIcebergServer({
     dbPath: ':memory:',
     publicBaseUrl: publicApiOrigin,
     provider: makeAppShellMockLlmProvider(),
+    quotaConfig: {
+      max_turn_cost_usd: maxTurnCostUsd,
+      max_turn_tokens: maxTurnTokens,
+    },
   });
 
   const apiHandler = createRequestHandler(iceberg.db, {

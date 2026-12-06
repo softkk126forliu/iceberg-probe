@@ -3,7 +3,7 @@
  * AndroidManifest & Cleartext Traffic Policy Verifier (`app/scripts/verify-android-manifest.mjs`, §8.2).
  *
  * Enforces:
- *  1. Permission allowlist: ONLY `android.permission.INTERNET` and `android.permission.ACCESS_NETWORK_STATE`.
+ *  1. Strict minimal permission allowlist: ONLY `android.permission.INTERNET`.
  *  2. Explicit permission blocklist (`READ_EXTERNAL_STORAGE`, `WRITE_EXTERNAL_STORAGE`, `CAMERA`,
  *     `RECORD_AUDIO`, `READ_CONTACTS`, `ACCESS_FINE_LOCATION`, `ACCESS_COARSE_LOCATION`,
  *     `POST_NOTIFICATIONS`, `QUERY_ALL_PACKAGES`, `SYSTEM_ALERT_WINDOW`, `REQUEST_INSTALL_PACKAGES`)
@@ -32,7 +32,6 @@ const defaultManifestPath = resolve(
 
 export const ALLOWED_ANDROID_PERMISSIONS = new Set([
   'android.permission.INTERNET',
-  'android.permission.ACCESS_NETWORK_STATE',
 ]);
 
 export const FORBIDDEN_ANDROID_PERMISSION_SUFFIXES = Object.freeze([

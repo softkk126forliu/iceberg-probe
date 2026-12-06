@@ -39,15 +39,14 @@ export default defineConfig({
   ],
   webServer: [
     {
-      command: 'npm run build && node web/e2e/test-harness-server.mjs',
+      command: 'node web/e2e/test-harness-server.mjs',
       cwd: __dirname,
       url: `http://127.0.0.1:${WEB_E2E_PORT}/health`,
       reuseExistingServer: false,
       timeout: 60_000,
     },
     {
-      command:
-        'npm run build && ICEBERG_API_ORIGIN=https://api.iceberg-probe.example node app/scripts/sync-web.mjs && node app/e2e/static-server.mjs',
+      command: 'node app/e2e/static-server.mjs',
       cwd: __dirname,
       url: `http://127.0.0.1:${APP_SHELL_PORT}/__shell_health`,
       reuseExistingServer: false,

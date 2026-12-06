@@ -149,7 +149,7 @@ test.describe('Step 5 Capacitor Android Shell E2E (§10.3 Simulated Bridge)', ()
     });
 
     const bridge = await installFakeCapacitorBridge(page, {
-      launchUrl: 'https://probe.example/initiator',
+      launchUrl: 'icebergprobe://app/initiator',
     });
 
     await page.goto('/');
@@ -227,13 +227,13 @@ test.describe('Step 5 Capacitor Android Shell E2E (§10.3 Simulated Bridge)', ()
     expect(bridge.httpCalls).toEqual([]);
   });
 
-  test('5-4. [§10.3 #5] 冷启动 /s/:token deep link -> 令牌通过 CapacitorHttp 成功兑换，且 location 零令牌残留', async ({
+  test('5-4. [§10.3 #5] 冷启动自定义 scheme (icebergprobe://app/s/:token) -> 令牌通过 CapacitorHttp 成功兑换，且 location 零令牌残留', async ({
     page,
   }) => {
     const seeded = await seedProbe({ topic: '冷启动短链兑换探针' });
 
     const bridge = await installFakeCapacitorBridge(page, {
-      launchUrl: `https://share.iceberg.example/s/${seeded.short_link_token}`,
+      launchUrl: `icebergprobe://app/s/${seeded.short_link_token}`,
     });
 
     await page.goto('/');
@@ -261,7 +261,7 @@ test.describe('Step 5 Capacitor Android Shell E2E (§10.3 Simulated Bridge)', ()
     page,
   }) => {
     await installFakeCapacitorBridge(page, {
-      launchUrl: 'https://share.iceberg.example/observer',
+      launchUrl: 'icebergprobe://app/observer',
     });
 
     await page.goto('/');
@@ -324,7 +324,7 @@ test.describe('Step 5 Capacitor Android Shell E2E (§10.3 Simulated Bridge)', ()
     );
 
     const bridge = await installFakeCapacitorBridge(page, {
-      launchUrl: 'https://probe.example/initiator',
+      launchUrl: 'icebergprobe://app/initiator',
       async onHttpRequest(call, forward) {
         if (call.url.endsWith(`/api/probes/${encodeURIComponent(probeA.probe_id)}/brief`)) {
           await new Promise((r) => setTimeout(r, 700));
@@ -458,7 +458,7 @@ test.describe('Step 5 Capacitor Android Shell E2E (§10.3 Simulated Bridge)', ()
     });
 
     const bridge = await installFakeCapacitorBridge(page, {
-      launchUrl: `https://share.iceberg.example/s/${seeded.short_link_token}`,
+      launchUrl: `icebergprobe://app/s/${seeded.short_link_token}`,
     });
 
     await page.goto('/');
@@ -514,8 +514,8 @@ test.describe('Step 5 Capacitor Android Shell E2E (§10.3 Simulated Bridge)', ()
     expect(bridge.shareCalls[1]?.text).not.toContain('icb_');
     expect(bridge.shareCalls[1]?.text).not.toContain(seeded.short_link_token);
 
-    // Switch to Initiator via warm deep link and read brief
-    await bridge.emitAppUrlOpen(`https://share.iceberg.example/initiator/briefs/${seeded.probe_id}`);
+    // Switch to Initiator via warm custom-scheme deep link and read brief
+    await bridge.emitAppUrlOpen(`icebergprobe://app/initiator/briefs/${seeded.probe_id}`);
     await enterWorkbenchInAppShell(page, seeded.initiator_api_key);
     await expect(page.getByTestId('initiator-brief-markdown')).toContainText(
       '希望明确阶段核心交付边界与资源取舍原则',
@@ -592,7 +592,7 @@ test.describe('Step 5 Capacitor Android Shell E2E (§10.3 Simulated Bridge)', ()
 
     const seeded = await seedProbe({ topic: '零外链审计探针' });
     const bridge = await installFakeCapacitorBridge(page, {
-      launchUrl: 'https://probe.example/initiator',
+      launchUrl: 'icebergprobe://app/initiator',
     });
 
     await page.goto('/');
@@ -615,7 +615,7 @@ test.describe('Step 5 Capacitor Android Shell E2E (§10.3 Simulated Bridge)', ()
     );
 
     const bridge = await installFakeCapacitorBridge(page, {
-      launchUrl: 'https://probe.example/initiator',
+      launchUrl: 'icebergprobe://app/initiator',
     });
 
     await page.goto('/');
@@ -645,7 +645,7 @@ test.describe('Step 5 Capacitor Android Shell E2E (§10.3 Simulated Bridge)', ()
   }) => {
     // Hang `getLaunchUrl()` for 5000ms -> boot.js MUST enforce 1500ms timeout and mount cleanly
     const bridge = await installFakeCapacitorBridge(page, {
-      launchUrl: 'https://probe.example/initiator',
+      launchUrl: 'icebergprobe://app/initiator',
       launchUrlDelayMs: 5_000,
     });
 
@@ -662,7 +662,7 @@ test.describe('Step 5 Capacitor Android Shell E2E (§10.3 Simulated Bridge)', ()
     expect(await page.evaluate(() => window.location.pathname)).toBe('/initiator');
 
     // Warm `appUrlOpen` to `/observer` -> blocked, never mounts observer view
-    await bridge.emitAppUrlOpen('https://probe.example/observer');
+    await bridge.emitAppUrlOpen('icebergprobe://app/observer');
     await expect(page.getByTestId('observer-selfcheck-view')).toHaveCount(0);
   });
 });

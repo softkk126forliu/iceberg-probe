@@ -136,19 +136,16 @@ function extractSanitizedRequestHeaders(
   }
   applyHeadersSource(init?.headers);
 
-  // Enforce no-store cache control on native HTTP requests (§5.2 #4)
-  const hasCacheControl = Object.keys(sanitized).some(
-    (k) => k.toLowerCase() === 'cache-control',
-  );
-  if (!hasCacheControl || init?.cache === 'no-store') {
-    for (const k of Object.keys(sanitized)) {
-      if (k.toLowerCase() === 'cache-control' || k.toLowerCase() === 'pragma') {
-        delete sanitized[k];
-      }
+  // Unconditionally strip any caller-supplied Cache-Control / Pragma headers and enforce
+  // strict no-store directives on every native HTTP API request regardless of `init.cache` (§5.2 #4).
+  for (const k of Object.keys(sanitized)) {
+    const lower = k.toLowerCase();
+    if (lower === 'cache-control' || lower === 'pragma') {
+      delete sanitized[k];
     }
-    sanitized['Cache-Control'] = 'no-store, no-cache, must-revalidate';
-    sanitized.Pragma = 'no-cache';
   }
+  sanitized['Cache-Control'] = 'no-store, no-cache, must-revalidate';
+  sanitized.Pragma = 'no-cache';
 
   return sanitized;
 }

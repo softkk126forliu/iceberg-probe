@@ -52,7 +52,7 @@ API_UPSTREAM=http://127.0.0.1:8787 npm run start --workspace=@iceberg/web
 
 # 运行前端单元测试与全量 Playwright E2E（Step 4a + Step 4b + Step 5 App 壳）
 npm run test:web
-npx playwright test
+npm run test:e2e
 ```
 
 ## 5. Capacitor 6 Android 原生壳接入说明（Step 5）
@@ -60,5 +60,5 @@ npx playwright test
 `@iceberg/web` 在保持 **`web/src/**` 零改动**、CSP `connect-src 'self'` 零放宽、服务端零 CORS 头的前提下，通过仓库根目录 `app/` 打包进 Android WebView：
 
 - **同步流程**：先执行 `npm run build:web` 产出 `web/dist/`，再由 `node app/scripts/sync-web.mjs` 校验资产安全、生成 `/__app/boot.js` 与 `/__app/manifest.json` 并原子写入 `app/www/`。
-- **桥接机制**：`boot.js` 在动态 `import()` Vite 入口包之前，同步用 `nativeFetch`（基于 `CapacitorHttp.request`）接管同源 `/api/*` 请求转发至构建期 `API_ORIGIN`，并在挂载前完成冷启动 deep link 落位（同时在 APK 内屏蔽非产品路由 `/observer`）。
+- **桥接与深链边界**：`boot.js` 在动态 `import()` Vite 入口包之前，同步用 `nativeFetch`（基于 `CapacitorHttp.request`，强制覆写 `Cache-Control: no-store`）接管同源 `/api/*` 请求转发至构建期 `API_ORIGIN`，并在挂载前完成自定义协议 `icebergprobe://app/...` 冷启动深链落位（屏蔽 `/observer`；工作台签发的 `https://.../s/<token>` 链接仍在系统浏览器打开，不唤起 APK）。
 

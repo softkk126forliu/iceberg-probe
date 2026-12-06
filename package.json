@@ -26,7 +26,7 @@
     "test:server": "npm run build --workspace=@iceberg/agent-core && npm test --workspace=@iceberg/server",
     "test:web": "npm test --workspace=@iceberg/web",
     "test:app": "npm test --workspace=@iceberg/app",
-    "test:e2e": "playwright test",
+    "test:e2e": "npm run build && node app/scripts/sync-web.mjs && playwright test",
     "test:evals": "npm run build && npm run build:evals && node --test evals/dist/*.test.js",
     "sync:web": "npm run build:web && node app/scripts/sync-web.mjs",
     "verify:manifest": "node app/scripts/verify-android-manifest.mjs",
