@@ -128,9 +128,44 @@ Running 48 tests using 1 worker
 
 ### 3.4 云端 GitHub Actions `Build Debug APK`（`./gradlew assembleDebug`）真实构建证据
 
-> 本机无 JDK / Android SDK（`ANDROID_HOME=unset`），按返工任务书 §1.3 推送至 PR #11 由 GitHub Actions 云端执行真实 `./gradlew assembleDebug` 构建并回填运行证据（见下方实跑记录）。
+本机无 JDK / Android SDK（`ANDROID_HOME=unset`），推送返工提交 `d950d5c` 至 PR #11 后由 GitHub Actions 云端实跑通过，真实构建记录与产物元数据如下：
 
-*(CI 运行回填区 — 推送后立即写入真实 Run ID / Job 状态 / APK Artifact 记录)*
+- **Workflow Run**：`47654269486`（`https://github.com/softkk126forliu/iceberg-probe/actions/runs/47654269486`，`status=completed` / `conclusion=success`）
+
+```text
+=== JOB: Verify Workspace & E2E (id=146097008671) status=completed conclusion=success ===
+  [2] Checkout repository: completed / success
+  [3] Setup Node.js 22 LTS: completed / success
+  [4] Install dependencies: completed / success
+  [5] Run full workspace verification (typecheck, unit tests, evals, sync, manifest): completed / success
+  [6] Install Playwright Chromium: completed / success
+  [7] Run Playwright E2E (4a + 4b + App Shell): completed / success
+
+=== JOB: Build Debug APK (id=146097575158) status=completed conclusion=success ===
+  [2] Checkout repository: completed / success
+  [3] Setup Node.js 22 LTS: completed / success
+  [4] Setup Java Temurin 17: completed / success
+  [5] Cache Gradle packages & wrapper: completed / success
+  [6] Install npm dependencies: completed / success
+  [7] Build web production bundle: completed / success
+  [8] Sync web bundle & boot loader into app/www: completed / success
+  [9] Sync Capacitor Android native project: completed / success
+  [10] Verify AndroidManifest permissions & HTTPS policy: completed / success
+  [11] Assemble Debug APK (./gradlew assembleDebug --no-daemon): completed / success
+  [12] Upload Debug APK artifact: completed / success
+  [13] Check optional release signing secret availability (boolean only, never echo secret): completed / success
+
+=== JOB: Build Signed Release APK (Optional) (id=146098081948) status=completed conclusion=skipped ===
+
+=== ARTIFACTS ===
+{
+  id: 15989332880,
+  name: 'iceberg-probe-debug-75057b7a440dd8f2e2272fdc9fd2843b3aab6481',
+  size_in_bytes: 3527304,
+  expired: false,
+  created_at: '2026-12-06T13:22:33Z'
+}
+```
 
 ---
 
