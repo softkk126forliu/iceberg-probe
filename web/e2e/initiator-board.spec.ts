@@ -827,4 +827,309 @@ test.describe('Step 4b Initiator Workbench, X-Ray Lite, Observer & §6.2 Cleanup
     await firstRowRevokeBtn.click();
     await expect(page.getByTestId('credential-feedback')).toContainText('已吊销');
   });
+
+  // ==========================================================================
+  // PR #10 Copilot Review Rework Tests (Defects 1, 4, 5, 3, 2, 6 -> +7 tests)
+  // ==========================================================================
+
+  test('4b-13. [PR #10 缺陷 1] 探针详情竞态隔离：打开探针 A 详情在途时切往探针 B 详情 -> 轮换代际并中止旧请求，绝不出现 B 的 URL 配 A 的详情', async ({
+    page,
+  }) => {
+    const init = await seedInitiator();
+    const probeA = await createProbeViaApi(init.initiator_api_key, {
+      topic: '慢速旧探针详情_RACE_DETAIL_A',
+    });
+    const probeB = await createProbeViaApi(init.initiator_api_key, {
+      topic: '快速当前探针详情_RACE_DETAIL_B',
+    });
+
+    await enterWorkbenchWithKey(page, init.initiator_api_key);
+
+    // Hold Probe A's detail response for 700ms so it settles AFTER user switches to Probe B
+    await page.route(`**/api/probes/${probeA.probe.id}`, async (route) => {
+      await new Promise((r) => setTimeout(r, 700));
+      try {
+        await route.continue();
+      } catch {
+        // Request may already be aborted by AbortController
+      }
+    });
+
+    const reqAPromise = page.waitForRequest(
+      (req) => req.url().endsWith(`/api/probes/${probeA.probe.id}`) && req.method() === 'GET',
+    );
+    await page.getByTestId(`open-probe-detail-${probeA.probe.id}`).click();
+    await reqAPromise;
+
+    // Before A resolves, return to board and open Probe B detail
+    await page.getByTestId('initiator-tab-board').click();
+    await page.getByTestId(`open-probe-detail-${probeB.probe.id}`).click();
+
+    await expect(page.getByTestId('initiator-probe-detail')).toContainText(
+      '快速当前探针详情_RACE_DETAIL_B',
+    );
+
+    // Wait past Probe A's 700ms window and verify Probe B stays intact with zero Probe A leakage
+    await page.waitForTimeout(900);
+    expect(new URL(page.url()).pathname).toBe(`/initiator/probes/${probeB.probe.id}`);
+    const detailPanel = page.getByTestId('initiator-probe-detail');
+    await expect(detailPanel).toContainText('快速当前探针详情_RACE_DETAIL_B');
+    await expect(detailPanel).toContainText(probeB.probe.id);
+    await expect(detailPanel).toContainText(probeB.short_link.id);
+    await expect(detailPanel).not.toContainText('慢速旧探针详情_RACE_DETAIL_A');
+    await expect(detailPanel).not.toContainText(probeA.probe.id);
+    await expect(detailPanel).not.toContainText(probeA.short_link.id);
+    await expect(page.getByTestId('initiator-uniform-404')).toHaveCount(0);
+  });
+
+  test('4b-14. [PR #10 缺陷 4] 简报阅读竞态隔离：打开探针 A 简报在途时切往探针 B 简报 -> 绝不出现 B 的 probeId 配 A 的简报正文', async ({
+    page,
+  }) => {
+    const init = await seedInitiator();
+    const probeA = await createProbeViaApi(init.initiator_api_key, {
+      topic: '旧简报探针_RACE_BRIEF_A',
+    });
+    await redeemTurnAndApproveViaApi(probeA.short_link.token, {
+      editedCoreLabel: '旧简报核心诉求金丝雀_STALE_BRIEF_A_111',
+    });
+
+    const probeB = await createProbeViaApi(init.initiator_api_key, {
+      topic: '新简报探针_RACE_BRIEF_B',
+    });
+    await redeemTurnAndApproveViaApi(probeB.short_link.token, {
+      editedCoreLabel: '新简报核心诉求金丝雀_ACTIVE_BRIEF_B_222',
+    });
+
+    await enterWorkbenchWithKey(page, init.initiator_api_key);
+
+    await page.route(`**/api/probes/${probeA.probe.id}/brief`, async (route) => {
+      await new Promise((r) => setTimeout(r, 700));
+      try {
+        await route.continue();
+      } catch {
+        // Aborted by AbortController
+      }
+    });
+
+    const briefReqAPromise = page.waitForRequest(
+      (req) =>
+        req.url().endsWith(`/api/probes/${probeA.probe.id}/brief`) && req.method() === 'GET',
+    );
+    await page.getByTestId(`open-brief-reader-${probeA.probe.id}`).click();
+    await briefReqAPromise;
+
+    // Immediately switch to board and open Probe B's brief before A finishes
+    await page.getByTestId('initiator-tab-board').click();
+    await page.getByTestId(`open-brief-reader-${probeB.probe.id}`).click();
+    await expect(page.getByTestId('initiator-brief-markdown')).toContainText(
+      '新简报核心诉求金丝雀_ACTIVE_BRIEF_B_222',
+    );
+
+    // Wait past A's 700ms window -> B's brief remains displayed, zero A content or error state
+    await page.waitForTimeout(900);
+    expect(new URL(page.url()).pathname).toBe(`/initiator/briefs/${probeB.probe.id}`);
+    await expect(page.getByTestId('initiator-brief-markdown')).toContainText(
+      '新简报核心诉求金丝雀_ACTIVE_BRIEF_B_222',
+    );
+    await expect(page.getByTestId('initiator-brief-reader')).not.toContainText(
+      '旧简报核心诉求金丝雀_STALE_BRIEF_A_111',
+    );
+    await expect(page.getByTestId('initiator-uniform-404')).toHaveCount(0);
+  });
+
+  test('4b-15. [PR #10 缺陷 5] clearSubViews 轮换代际并中止在途请求：详情加载中途返回或切 tab 时中止旧请求，且新代际看板刷新正常', async ({
+    page,
+  }) => {
+    const init = await seedInitiator();
+    const probe = await createProbeViaApi(init.initiator_api_key, {
+      topic: '在途详情被清除验证探针_CLEAR_5',
+    });
+
+    await enterWorkbenchWithKey(page, init.initiator_api_key);
+
+    let detailAborted = false;
+    page.on('requestfailed', (req) => {
+      if (req.url().endsWith(`/api/probes/${probe.probe.id}`)) {
+        detailAborted = true;
+      }
+    });
+
+    await page.route(`**/api/probes/${probe.probe.id}`, async (route) => {
+      await new Promise((r) => setTimeout(r, 800));
+      try {
+        await route.continue();
+      } catch {
+        // Aborted
+      }
+    });
+
+    const detailReqPromise = page.waitForRequest(
+      (req) => req.url().endsWith(`/api/probes/${probe.probe.id}`) && req.method() === 'GET',
+    );
+    await page.getByTestId(`open-probe-detail-${probe.probe.id}`).click();
+    await detailReqPromise;
+
+    // Click "返回看板列表" (`resetToBoardList` -> `clearSubViews` + `loadBoardAndUsage` under new generation)
+    const freshBoardPromise = page.waitForResponse(
+      (res) => res.url().endsWith('/api/dashboard/probes') && res.status() === 200,
+    );
+    await page.getByTestId('detail-back-button').click();
+    await freshBoardPromise;
+
+    await page.waitForTimeout(900);
+    expect(detailAborted).toBe(true);
+    expect(new URL(page.url()).pathname).toBe('/initiator');
+    await expect(page.getByTestId('initiator-board-panel')).toBeVisible();
+    await expect(page.getByTestId('initiator-probe-detail')).toHaveCount(0);
+    await expect(page.getByTestId('initiator-global-error')).toHaveCount(0);
+  });
+
+  test('4b-16. [PR #10 缺陷 3] 登出彻底清除选中 probe_id：认证打开详情后退出，换另一份凭证重新认证 -> URL 为 /initiator、不自动打开子视图、DOM 零旧 probe_id 残留', async ({
+    page,
+  }) => {
+    const initiatorA = await seedInitiator({ display_name: 'Logout Tenant A' });
+    const initiatorB = await seedInitiator({ display_name: 'Logout Tenant B' });
+
+    const probeA = await createProbeViaApi(initiatorA.initiator_api_key, {
+      topic: '上一会话探针_LOGOUT_HYGIENE_A',
+    });
+    const probeB = await createProbeViaApi(initiatorB.initiator_api_key, {
+      topic: '新会话自有探针_LOGOUT_HYGIENE_B',
+    });
+
+    // 1. Authenticate as Initiator A and open Probe A detail (`/initiator/probes/:id`)
+    await enterWorkbenchWithKey(page, initiatorA.initiator_api_key);
+    await page.getByTestId(`open-probe-detail-${probeA.probe.id}`).click();
+    await expect(page.getByTestId('initiator-probe-detail')).toContainText(probeA.probe.id);
+    expect(new URL(page.url()).pathname).toBe(`/initiator/probes/${probeA.probe.id}`);
+
+    // 2. Sign out -> URL immediately resets to `/initiator`
+    await page.getByTestId('initiator-signout-button').click();
+    await expect(page.getByTestId('initiator-auth-view')).toBeVisible();
+    expect(new URL(page.url()).pathname).toBe('/initiator');
+
+    // 3. Re-authenticate with Initiator B's credential
+    await page.getByTestId('initiator-key-input').fill(initiatorB.initiator_api_key);
+    await page.getByTestId('initiator-auth-submit').click();
+    await expect(page.getByTestId('initiator-workbench')).toBeVisible();
+
+    // ① URL is `/initiator` (not old subroute)
+    expect(new URL(page.url()).pathname).toBe('/initiator');
+    // ② No subview auto-opened; board list is shown with Initiator B's probe
+    await expect(page.getByTestId('initiator-board-panel')).toBeVisible();
+    await expect(page.getByTestId('initiator-probe-detail')).toHaveCount(0);
+    await expect(page.getByTestId('initiator-brief-reader')).toHaveCount(0);
+    await expect(page.getByTestId('board-probe-list')).toContainText(probeB.probe.topic);
+    // ③ Zero trace of Initiator A's `probe_id` or topic in URL or DOM
+    expect(page.url()).not.toContain(probeA.probe.id);
+    const fullDom = await page.content();
+    expect(fullDom).not.toContain(probeA.probe.id);
+    expect(fullDom).not.toContain('上一会话探针_LOGOUT_HYGIENE_A');
+  });
+
+  test('4b-17. [PR #10 缺陷 2a] 工作台历史栈与浏览器后退/前进：打开详情 -> goBack() 回看板 /initiator -> goForward() 重新进入详情且 URL 与 UI 一致', async ({
+    page,
+  }) => {
+    const init = await seedInitiator();
+    const created = await createProbeViaApi(init.initiator_api_key, {
+      topic: '浏览器后退前进一致性探针_HISTORY',
+    });
+
+    await enterWorkbenchWithKey(page, init.initiator_api_key);
+    expect(new URL(page.url()).pathname).toBe('/initiator');
+
+    // Push into Probe Detail
+    await page.getByTestId(`open-probe-detail-${created.probe.id}`).click();
+    await expect(page.getByTestId('initiator-probe-detail')).toContainText(
+      '浏览器后退前进一致性探针_HISTORY',
+    );
+    expect(new URL(page.url()).pathname).toBe(`/initiator/probes/${created.probe.id}`);
+
+    // Browser Back -> returns to `/initiator` Probe Board
+    await page.goBack();
+    await expect(page.getByTestId('initiator-board-panel')).toBeVisible();
+    await expect(page.getByTestId('initiator-probe-detail')).toHaveCount(0);
+    expect(new URL(page.url()).pathname).toBe('/initiator');
+
+    // Browser Forward -> re-enters `/initiator/probes/:id` Probe Detail with matching data
+    await page.goForward();
+    await expect(page.getByTestId('initiator-probe-detail')).toBeVisible();
+    await expect(page.getByTestId('initiator-probe-detail')).toContainText(created.probe.id);
+    await expect(page.getByTestId('initiator-probe-detail')).toContainText(
+      '浏览器后退前进一致性探针_HISTORY',
+    );
+    expect(new URL(page.url()).pathname).toBe(`/initiator/probes/${created.probe.id}`);
+  });
+
+  test('4b-18. [PR #10 缺陷 2b] 深链直接打开 /initiator/briefs/:id -> 认证后直接进入对应已核准简报视图', async ({
+    page,
+  }) => {
+    const init = await seedInitiator();
+    const created = await createProbeViaApi(init.initiator_api_key, {
+      topic: '深链直达简报探针_DEEPLINK',
+    });
+    await redeemTurnAndApproveViaApi(created.short_link.token, {
+      editedCoreLabel: '深链直达已核准简报核心诉求_DEEPLINK_OK',
+    });
+
+    await page.goto(`/initiator/briefs/${created.probe.id}`);
+    await expect(page.getByTestId('initiator-auth-view')).toBeVisible();
+
+    await page.getByTestId('initiator-key-input').fill(init.initiator_api_key);
+    await page.getByTestId('initiator-auth-submit').click();
+
+    await expect(page.getByTestId('initiator-brief-reader')).toBeVisible();
+    await expect(page.getByTestId('initiator-brief-markdown')).toContainText(
+      '深链直达已核准简报核心诉求_DEEPLINK_OK',
+    );
+    expect(new URL(page.url()).pathname).toBe(`/initiator/briefs/${created.probe.id}`);
+  });
+
+  test('4b-19. [PR #10 缺陷 6] 签发弹窗二维码静区符合 ISO/IEC 18004（4 模块静区，SVG viewBox = matrixSize + 8）', async ({
+    page,
+  }) => {
+    const init = await seedInitiator();
+    await enterWorkbenchWithKey(page, init.initiator_api_key);
+
+    await page.getByTestId('initiator-tab-create').click();
+    await page.getByTestId('create-topic-input').fill('二维码四模块静区校验');
+    await page.getByTestId('create-probe-submit').click();
+
+    const qrSvg = page.getByTestId('short-link-qrcode');
+    await expect(qrSvg).toBeVisible();
+
+    const qrMetrics = await qrSvg.evaluate((svgEl) => {
+      const viewBox = svgEl.getAttribute('viewBox') ?? '';
+      const matrixSizeAttr = Number(svgEl.getAttribute('data-matrix-size') ?? '0');
+      const quietZoneAttr = Number(svgEl.getAttribute('data-quiet-zone') ?? '0');
+      const d = svgEl.querySelector('path')?.getAttribute('d') ?? '';
+      const coords = Array.from(d.matchAll(/M(\d+),(\d+)/g)).map((m) => ({
+        x: Number(m[1]),
+        y: Number(m[2]),
+      }));
+      const xs = coords.map((c) => c.x);
+      const ys = coords.map((c) => c.y);
+      return {
+        viewBox,
+        matrixSizeAttr,
+        quietZoneAttr,
+        minX: Math.min(...xs),
+        maxX: Math.max(...xs),
+        minY: Math.min(...ys),
+        maxY: Math.max(...ys),
+      };
+    });
+
+    // Finder patterns occupy corners (0,0), (size-1,0), (0,size-1) of the QR symbol,
+    // so shifted coordinates span [quietZone .. quietZone + matrixSize - 1].
+    const derivedMatrixSize = qrMetrics.maxX - qrMetrics.minX + 1;
+    expect(qrMetrics.quietZoneAttr).toBe(4);
+    expect(qrMetrics.minX).toBe(4);
+    expect(qrMetrics.minY).toBe(4);
+    expect(derivedMatrixSize).toBe(qrMetrics.matrixSizeAttr);
+    expect(qrMetrics.maxY - qrMetrics.minY + 1).toBe(derivedMatrixSize);
+    expect(qrMetrics.viewBox).toBe(
+      `0 0 ${derivedMatrixSize + 8} ${derivedMatrixSize + 8}`,
+    );
+  });
 });

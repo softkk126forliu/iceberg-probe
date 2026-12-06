@@ -8,15 +8,20 @@ import {
   InitiatorApiError,
   validateCreateProbeInputClient,
 } from '../src/initiator/initiatorClient.js';
-import { encodeQrMatrix } from '../src/initiator/qrCodeSvg.js';
+import {
+  QR_QUIET_ZONE_MODULES,
+  buildModalQrCode,
+  encodeQrMatrix,
+} from '../src/initiator/qrCodeSvg.js';
 
 test('qrCodeSvg: encodes short-link URLs offline with valid ISO/IEC 18004 finder patterns and SVG path', () => {
   const url = 'https://example.com/s/AbCdEfGhIjKlMnOpQrStUvWxYz012345';
-  const qr = encodeQrMatrix(url, 4);
+  const qr = encodeQrMatrix(url, QR_QUIET_ZONE_MODULES);
 
   assert.ok(qr.version >= 3 && qr.version <= 10);
   assert.equal(qr.size, 17 + qr.version * 4);
-  assert.equal(qr.viewBoxSize, qr.size + 8);
+  assert.equal(qr.quietZone, QR_QUIET_ZONE_MODULES);
+  assert.equal(qr.viewBoxSize, qr.size + 2 * QR_QUIET_ZONE_MODULES);
   assert.ok(qr.svgPath.startsWith('M'));
 
   // Verify 7x7 finder pattern outer corners and center (3,3) are dark on top-left, top-right, bottom-left
@@ -30,6 +35,16 @@ test('qrCodeSvg: encodes short-link URLs offline with valid ISO/IEC 18004 finder
     assert.equal(qr.modules[topR + 3]![leftC + 3], true);
     assert.equal(qr.modules[topR + 1]![leftC + 1], false);
   }
+});
+
+test('buildModalQrCode: enforces ISO/IEC 18004 4-module quiet zone (viewBoxSize === matrixSize + 2 * 4)', () => {
+  assert.equal(QR_QUIET_ZONE_MODULES, 4);
+  const modalQr = buildModalQrCode('http://127.0.0.1:4173/s/OneTimeTokenExample1234567890ab');
+  assert.equal(modalQr.quietZone, QR_QUIET_ZONE_MODULES);
+  assert.equal(modalQr.quietZone, 4);
+  assert.equal(modalQr.viewBoxSize, modalQr.size + 2 * 4);
+  // Top-left finder corner (0,0) shifted by quietZone=4 starts at SVG coordinate M4,4
+  assert.ok(modalQr.svgPath.startsWith('M4,4h1v1h-1z'));
 });
 
 test('InitiatorApiClient: blocks respondent ics_ tokens, enforces field bounds, uniform 404, and redacts 500 bodies', async () => {

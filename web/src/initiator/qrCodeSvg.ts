@@ -265,15 +265,22 @@ function scorePenalty(modules: readonly (readonly boolean[])[]): number {
   return score;
 }
 
+/** ISO/IEC 18004 §7.3.7 mandatory minimum quiet-zone width around QR symbol (4 modules). */
+export const QR_QUIET_ZONE_MODULES = 4;
+
 export interface QrMatrixResult {
   version: number;
   size: number;
+  quietZone: number;
   modules: boolean[][];
   svgPath: string;
   viewBoxSize: number;
 }
 
-export function encodeQrMatrix(text: string, quietZone = 4): QrMatrixResult {
+export function encodeQrMatrix(
+  text: string,
+  quietZone: number = QR_QUIET_ZONE_MODULES,
+): QrMatrixResult {
   const payloadBytes = new TextEncoder().encode(text);
   const spec = selectVersion(payloadBytes.length);
   const size = 17 + spec.version * 4;
@@ -434,8 +441,17 @@ export function encodeQrMatrix(text: string, quietZone = 4): QrMatrixResult {
   return {
     version: spec.version,
     size,
+    quietZone,
     modules: bestGrid,
     svgPath: pathParts.join(''),
     viewBoxSize: size + quietZone * 2,
   };
+}
+
+/**
+ * Shared helper used by `OneTimeLinkModal` so UI and unit tests strictly share
+ * `QR_QUIET_ZONE_MODULES` (4 modules) with zero magic numbers.
+ */
+export function buildModalQrCode(respondentUrl: string): QrMatrixResult {
+  return encodeQrMatrix(respondentUrl, QR_QUIET_ZONE_MODULES);
 }

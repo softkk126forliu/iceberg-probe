@@ -115,9 +115,8 @@ export function InitiatorPortal() {
     };
   }, []);
 
-  const initialTarget = useMemo(
-    () => parseInitiatorRoute(typeof window !== 'undefined' ? window.location.pathname : '/initiator'),
-    [],
+  const initialRoute = parseInitiatorRoute(
+    typeof window !== 'undefined' ? window.location.pathname : '/initiator',
   );
 
   const [isAuthenticated, setIsAuthenticated] = useState(false);
@@ -133,9 +132,12 @@ export function InitiatorPortal() {
   const [boardProbes, setBoardProbes] = useState<InitiatorBoardProbeItem[]>([]);
   const [isLoadingBoard, setIsLoadingBoard] = useState(false);
 
-  // Probe Detail & Short-Link Manager state
+  // Probe Detail & Short-Link Manager state + synchronous ownership ref
+  const selectedDetailIdRef = useRef<string | null>(
+    initialRoute.subview === 'probe_detail' ? initialRoute.probeId : null,
+  );
   const [selectedProbeIdForDetail, setSelectedProbeIdForDetail] = useState<string | null>(
-    initialTarget.subview === 'probe_detail' ? initialTarget.probeId : null,
+    initialRoute.subview === 'probe_detail' ? initialRoute.probeId : null,
   );
   const [probeDetail, setProbeDetail] = useState<ProbeDetailResponse | null>(null);
   const [isLoadingDetail, setIsLoadingDetail] = useState(false);
@@ -149,13 +151,26 @@ export function InitiatorPortal() {
     expiresAt: string;
   } | null>(null);
 
-  // Brief Reader state (NEVER cached across visits — §5.5)
+  // Brief Reader state (NEVER cached across visits — §5.5) + synchronous ownership ref
+  const selectedBriefIdRef = useRef<string | null>(
+    initialRoute.subview === 'brief_reader' ? initialRoute.probeId : null,
+  );
   const [selectedProbeIdForBrief, setSelectedProbeIdForBrief] = useState<string | null>(
-    initialTarget.subview === 'brief_reader' ? initialTarget.probeId : null,
+    initialRoute.subview === 'brief_reader' ? initialRoute.probeId : null,
   );
   const [briefView, setBriefView] = useState<InitiatorBriefView | null>(null);
   const [isLoadingBrief, setIsLoadingBrief] = useState(false);
   const [briefError, setBriefError] = useState<string | null>(null);
+
+  const syncSelectedDetailId = useCallback((probeId: string | null) => {
+    selectedDetailIdRef.current = probeId;
+    setSelectedProbeIdForDetail(probeId);
+  }, []);
+
+  const syncSelectedBriefId = useCallback((probeId: string | null) => {
+    selectedBriefIdRef.current = probeId;
+    setSelectedProbeIdForBrief(probeId);
+  }, []);
 
   // Create Probe form state
   const [topicInput, setTopicInput] = useState('');
@@ -201,36 +216,78 @@ export function InitiatorPortal() {
   const [credError, setCredError] = useState<string | null>(null);
 
   const wipeInitiatorSession = useCallback(
-    (errMsg: string | null = null) => {
+    (errMsg: string | null = null, resetUrlToRoot = false) => {
       rotateGeneration();
       apiKeyRef.current = null;
       clearVolatileBrowserStorage();
 
+      if (resetUrlToRoot && typeof window !== 'undefined' && window.location.pathname !== '/initiator') {
+        window.history.replaceState(null, '', '/initiator');
+      }
+
+      // Reset EVERY state variable & subview selection ref (PR #10 Defect #3)
       setIsAuthenticated(false);
       setKeyInput('');
       setIsVerifyingKey(false);
       setAuthError(errMsg);
+      setActiveTab('board');
       setGlobalNotice(null);
       setGlobalError(null);
+
       setBoardProbes([]);
+      setIsLoadingBoard(false);
+
+      syncSelectedDetailId(null);
       setProbeDetail(null);
+      setIsLoadingDetail(false);
       setDetailError(null);
+      setNewLinkHoursInput('24');
+      setIsMutatingProbeOrLink(false);
+
       setOneTimeLink(null);
+
+      syncSelectedBriefId(null);
       setBriefView(null);
+      setIsLoadingBrief(false);
       setBriefError(null);
+
+      setTopicInput('');
+      setOpeningPromptInput('');
+      setFlowModeInput('delegated');
+      setWorkplaceDelegatedInput(false);
+      setWorkplaceAckChecked(false);
+      setMaxTurnsInput('8');
+      setMaxTokensInput('24000');
+      setExpiresHoursInput('24');
+      setRetentionDaysInput('30');
+      setIsCreatingProbe(false);
+
+      setSearchQ('');
+      setSearchProbeFilter('');
+      setSearchFrom('');
+      setSearchTo('');
+      setSearchLimitRaw('20');
       setSearchResults([]);
       setSearchHasMore(false);
       setSearchNextCursor(null);
       setHasExecutedSearch(false);
+      setIsSearching(false);
       setSearchError(null);
+
       setUsageSummary(null);
+      setIsLoadingUsage(false);
+
+      setCredLabelInput('');
+      setCredDaysInput('30');
+      setRevokePrevChecked(false);
       setIssuedCredentials([]);
       setOneTimeRotatedKey(null);
       setRevokeCredIdInput('');
+      setIsMutatingCredential(false);
       setCredFeedback(null);
       setCredError(null);
     },
-    [rotateGeneration],
+    [rotateGeneration, syncSelectedBriefId, syncSelectedDetailId],
   );
 
   const loadBoardAndUsage = useCallback(
@@ -255,7 +312,7 @@ export function InitiatorPortal() {
         if (err instanceof InitiatorApiError) {
           if (err.kind === 'aborted') return;
           if (err.kind === 'unauthorized') {
-            wipeInitiatorSession(err.message);
+            wipeInitiatorSession(err.message, true);
             return;
           }
           setGlobalError(err.message);
@@ -273,38 +330,51 @@ export function InitiatorPortal() {
   );
 
   const openProbeDetail = useCallback(
-    async (probeId: string, boundGen?: number) => {
-      const gen = boundGen ?? generationRef.current;
-      const signal = abortRef.current?.signal;
+    async (
+      probeId: string,
+      options: { historyMode?: 'push' | 'replace' | 'none' } = {},
+    ) => {
       const key = apiKeyRef.current;
-      if (!key || generationRef.current !== gen) return;
+      if (!key) return;
 
-      setSelectedProbeIdForBrief(null);
+      // PR #10 Defect #1: Always rotate generation + AbortController on every subview navigation
+      const { generation: gen, signal } = rotateGeneration();
+
+      syncSelectedBriefId(null);
       setBriefView(null);
       setBriefError(null);
-      setSelectedProbeIdForDetail(probeId);
+      setIsLoadingBrief(false);
+
+      syncSelectedDetailId(probeId);
       setProbeDetail(null);
       setDetailError(null);
       setIsLoadingDetail(true);
 
-      if (typeof window !== 'undefined') {
-        window.history.replaceState(
-          null,
-          '',
-          `/initiator/probes/${encodeURIComponent(probeId)}`,
-        );
+      const historyMode = options.historyMode ?? 'push';
+      if (typeof window !== 'undefined' && historyMode !== 'none') {
+        const targetPath = `/initiator/probes/${encodeURIComponent(probeId)}`;
+        if (historyMode === 'push' && window.location.pathname !== targetPath) {
+          window.history.pushState(null, '', targetPath);
+        } else {
+          window.history.replaceState(null, '', targetPath);
+        }
       }
 
       try {
         const detail = await client.getProbeDetail(key, probeId, signal);
-        if (generationRef.current !== gen) return;
+        // Double guard: generation match + active probeId ownership match
+        if (generationRef.current !== gen || selectedDetailIdRef.current !== probeId) {
+          return;
+        }
         setProbeDetail(detail);
       } catch (err) {
-        if (generationRef.current !== gen) return;
+        if (generationRef.current !== gen || selectedDetailIdRef.current !== probeId) {
+          return;
+        }
         if (err instanceof InitiatorApiError) {
           if (err.kind === 'aborted') return;
           if (err.kind === 'unauthorized') {
-            wipeInitiatorSession(err.message);
+            wipeInitiatorSession(err.message, true);
             return;
           }
           setProbeDetail(null);
@@ -313,67 +383,175 @@ export function InitiatorPortal() {
           setDetailError(INITIATOR_SERVER_ERROR_MESSAGE);
         }
       } finally {
-        if (generationRef.current === gen) {
+        if (generationRef.current === gen && selectedDetailIdRef.current === probeId) {
           setIsLoadingDetail(false);
         }
       }
     },
-    [client, wipeInitiatorSession],
+    [client, rotateGeneration, syncSelectedBriefId, syncSelectedDetailId, wipeInitiatorSession],
   );
 
   const openBriefReader = useCallback(
-    async (probeId: string, boundGen?: number) => {
-      const gen = boundGen ?? generationRef.current;
-      const signal = abortRef.current?.signal;
+    async (
+      probeId: string,
+      options: { historyMode?: 'push' | 'replace' | 'none' } = {},
+    ) => {
       const key = apiKeyRef.current;
-      if (!key || generationRef.current !== gen) return;
+      if (!key) return;
 
-      // Strictly clear any previous brief before requesting (§5.5: zero stale brief retention).
-      setSelectedProbeIdForDetail(null);
+      // PR #10 Defect #4: Always rotate generation + AbortController on every subview navigation
+      const { generation: gen, signal } = rotateGeneration();
+
+      // Strictly clear any previous brief/detail before requesting (§5.5: zero stale brief retention).
+      syncSelectedDetailId(null);
       setProbeDetail(null);
       setDetailError(null);
-      setSelectedProbeIdForBrief(probeId);
+      setIsLoadingDetail(false);
+
+      syncSelectedBriefId(probeId);
       setBriefView(null);
       setBriefError(null);
       setIsLoadingBrief(true);
 
-      if (typeof window !== 'undefined') {
-        window.history.replaceState(
-          null,
-          '',
-          `/initiator/briefs/${encodeURIComponent(probeId)}`,
-        );
+      const historyMode = options.historyMode ?? 'push';
+      if (typeof window !== 'undefined' && historyMode !== 'none') {
+        const targetPath = `/initiator/briefs/${encodeURIComponent(probeId)}`;
+        if (historyMode === 'push' && window.location.pathname !== targetPath) {
+          window.history.pushState(null, '', targetPath);
+        } else {
+          window.history.replaceState(null, '', targetPath);
+        }
       }
 
       try {
         const loaded = await client.getApprovedBrief(key, probeId, signal);
-        if (generationRef.current !== gen) return;
+        // Double guard: generation match + active probeId ownership match
+        if (generationRef.current !== gen || selectedBriefIdRef.current !== probeId) {
+          return;
+        }
         setBriefView(loaded);
         setBriefError(null);
       } catch (err) {
-        if (generationRef.current !== gen) return;
+        if (generationRef.current !== gen || selectedBriefIdRef.current !== probeId) {
+          return;
+        }
         if (err instanceof InitiatorApiError) {
           if (err.kind === 'aborted') return;
           if (err.kind === 'unauthorized') {
-            wipeInitiatorSession(err.message);
+            wipeInitiatorSession(err.message, true);
             return;
           }
           setBriefView(null);
           setBriefError(err.message);
-          // Re-sync board so withdrawn/expired `has_approved_brief` updates immediately (§5.5)
+          // Re-sync board under current active generation `gen`
           void loadBoardAndUsage(gen);
         } else {
           setBriefView(null);
           setBriefError(INITIATOR_SERVER_ERROR_MESSAGE);
         }
       } finally {
-        if (generationRef.current === gen) {
+        if (generationRef.current === gen && selectedBriefIdRef.current === probeId) {
           setIsLoadingBrief(false);
         }
       }
     },
-    [client, loadBoardAndUsage, wipeInitiatorSession],
+    [
+      client,
+      loadBoardAndUsage,
+      rotateGeneration,
+      syncSelectedBriefId,
+      syncSelectedDetailId,
+      wipeInitiatorSession,
+    ],
   );
+
+  const clearSubViews = useCallback(
+    (options: { historyMode?: 'push' | 'replace' | 'none' } = {}) => {
+      // PR #10 Defect #5: Rotate generation & abort in-flight subview requests immediately
+      rotateGeneration();
+
+      syncSelectedDetailId(null);
+      setProbeDetail(null);
+      setDetailError(null);
+      setIsLoadingDetail(false);
+
+      syncSelectedBriefId(null);
+      setBriefView(null);
+      setBriefError(null);
+      setIsLoadingBrief(false);
+
+      setOneTimeLink(null);
+      setOneTimeRotatedKey(null);
+
+      const historyMode = options.historyMode ?? 'push';
+      if (typeof window !== 'undefined' && historyMode !== 'none') {
+        if (historyMode === 'push' && window.location.pathname !== '/initiator') {
+          window.history.pushState(null, '', '/initiator');
+        } else {
+          window.history.replaceState(null, '', '/initiator');
+        }
+      }
+    },
+    [rotateGeneration, syncSelectedBriefId, syncSelectedDetailId],
+  );
+
+  // PR #10 Defect #2: Derive subview state from URL on browser Back / Forward (`popstate`)
+  useEffect(() => {
+    const handlePopState = () => {
+      const pathname = window.location.pathname;
+      if (pathname !== '/initiator' && !pathname.startsWith('/initiator/')) {
+        return;
+      }
+
+      const target = parseInitiatorRoute(pathname);
+      if (target.subview === 'probe_detail' && target.probeId) {
+        if (apiKeyRef.current) {
+          void openProbeDetail(target.probeId, { historyMode: 'none' });
+        } else {
+          rotateGeneration();
+          syncSelectedBriefId(null);
+          setBriefView(null);
+          setBriefError(null);
+          syncSelectedDetailId(target.probeId);
+          setProbeDetail(null);
+          setDetailError(null);
+        }
+        return;
+      }
+
+      if (target.subview === 'brief_reader' && target.probeId) {
+        if (apiKeyRef.current) {
+          void openBriefReader(target.probeId, { historyMode: 'none' });
+        } else {
+          rotateGeneration();
+          syncSelectedDetailId(null);
+          setProbeDetail(null);
+          setDetailError(null);
+          syncSelectedBriefId(target.probeId);
+          setBriefView(null);
+          setBriefError(null);
+        }
+        return;
+      }
+
+      // `/initiator` root
+      clearSubViews({ historyMode: 'none' });
+      if (apiKeyRef.current) {
+        void loadBoardAndUsage();
+      }
+    };
+
+    window.addEventListener('popstate', handlePopState);
+    return () => window.removeEventListener('popstate', handlePopState);
+  }, [
+    clearSubViews,
+    loadBoardAndUsage,
+    openBriefReader,
+    openProbeDetail,
+    rotateGeneration,
+    syncSelectedBriefId,
+    syncSelectedDetailId,
+  ]);
 
   const handleAuthenticateSubmit = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
@@ -394,15 +572,23 @@ export function InitiatorPortal() {
 
       apiKeyRef.current = candidateKey;
       setUsageSummary(usage);
+      setIsVerifyingKey(false);
       setIsAuthenticated(true);
 
       await loadBoardAndUsage(gen);
       if (generationRef.current !== gen) return;
 
-      if (selectedProbeIdForBrief) {
-        await openBriefReader(selectedProbeIdForBrief, gen);
-      } else if (selectedProbeIdForDetail) {
-        await openProbeDetail(selectedProbeIdForDetail, gen);
+      // Single source of truth: derive post-auth subview directly from current URL pathname
+      const routeTarget = parseInitiatorRoute(
+        typeof window !== 'undefined' ? window.location.pathname : '/initiator',
+      );
+      if (routeTarget.subview === 'brief_reader' && routeTarget.probeId) {
+        await openBriefReader(routeTarget.probeId, { historyMode: 'none' });
+      } else if (routeTarget.subview === 'probe_detail' && routeTarget.probeId) {
+        await openProbeDetail(routeTarget.probeId, { historyMode: 'none' });
+      } else {
+        syncSelectedDetailId(null);
+        syncSelectedBriefId(null);
       }
     } catch (err) {
       if (generationRef.current !== gen) return;
@@ -410,7 +596,7 @@ export function InitiatorPortal() {
       apiKeyRef.current = null;
       const msg =
         err instanceof InitiatorApiError ? err.message : INITIATOR_SERVER_ERROR_MESSAGE;
-      wipeInitiatorSession(msg);
+      wipeInitiatorSession(msg, false);
     } finally {
       if (generationRef.current === gen) {
         setIsVerifyingKey(false);
@@ -506,7 +692,7 @@ export function InitiatorPortal() {
       if (err instanceof InitiatorApiError) {
         if (err.kind === 'aborted') return;
         if (err.kind === 'unauthorized') {
-          wipeInitiatorSession(err.message);
+          wipeInitiatorSession(err.message, true);
           return;
         }
         setGlobalError(err.message);
@@ -538,31 +724,29 @@ export function InitiatorPortal() {
       const issued = await client.issueShortLink(key, probeId, hours, signal);
       if (generationRef.current !== gen) return;
 
+      setIsMutatingProbeOrLink(false);
       setOneTimeLink({
         respondentUrl: buildRespondentShareUrl(issued.short_link.token),
         expiresAt: issued.short_link.expires_at,
       });
-      await openProbeDetail(probeId, gen);
-      await loadBoardAndUsage(gen);
+      await openProbeDetail(probeId, { historyMode: 'replace' });
+      await loadBoardAndUsage();
     } catch (err) {
       if (generationRef.current !== gen) return;
+      setIsMutatingProbeOrLink(false);
       if (err instanceof InitiatorApiError) {
         if (err.kind === 'aborted') return;
         if (err.kind === 'unauthorized') {
-          wipeInitiatorSession(err.message);
+          wipeInitiatorSession(err.message, true);
           return;
         }
         setDetailError(err.message);
         if (err.kind === 'conflict') {
-          await openProbeDetail(probeId, gen);
-          await loadBoardAndUsage(gen);
+          await openProbeDetail(probeId, { historyMode: 'replace' });
+          await loadBoardAndUsage();
         }
       } else {
         setDetailError(INITIATOR_SERVER_ERROR_MESSAGE);
-      }
-    } finally {
-      if (generationRef.current === gen) {
-        setIsMutatingProbeOrLink(false);
       }
     }
   };
@@ -578,23 +762,21 @@ export function InitiatorPortal() {
     try {
       await client.revokeShortLink(key, probeId, linkId, signal);
       if (generationRef.current !== gen) return;
-      await openProbeDetail(probeId, gen);
-      await loadBoardAndUsage(gen);
+      setIsMutatingProbeOrLink(false);
+      await openProbeDetail(probeId, { historyMode: 'replace' });
+      await loadBoardAndUsage();
     } catch (err) {
       if (generationRef.current !== gen) return;
+      setIsMutatingProbeOrLink(false);
       if (err instanceof InitiatorApiError) {
         if (err.kind === 'aborted') return;
         if (err.kind === 'unauthorized') {
-          wipeInitiatorSession(err.message);
+          wipeInitiatorSession(err.message, true);
           return;
         }
         setDetailError(err.message);
       } else {
         setDetailError(INITIATOR_SERVER_ERROR_MESSAGE);
-      }
-    } finally {
-      if (generationRef.current === gen) {
-        setIsMutatingProbeOrLink(false);
       }
     }
   };
@@ -610,23 +792,21 @@ export function InitiatorPortal() {
     try {
       await client.revokeProbe(key, probeId, signal);
       if (generationRef.current !== gen) return;
-      await openProbeDetail(probeId, gen);
-      await loadBoardAndUsage(gen);
+      setIsMutatingProbeOrLink(false);
+      await openProbeDetail(probeId, { historyMode: 'replace' });
+      await loadBoardAndUsage();
     } catch (err) {
       if (generationRef.current !== gen) return;
+      setIsMutatingProbeOrLink(false);
       if (err instanceof InitiatorApiError) {
         if (err.kind === 'aborted') return;
         if (err.kind === 'unauthorized') {
-          wipeInitiatorSession(err.message);
+          wipeInitiatorSession(err.message, true);
           return;
         }
         setDetailError(err.message);
       } else {
         setDetailError(INITIATOR_SERVER_ERROR_MESSAGE);
-      }
-    } finally {
-      if (generationRef.current === gen) {
-        setIsMutatingProbeOrLink(false);
       }
     }
   };
@@ -693,7 +873,7 @@ export function InitiatorPortal() {
       if (err instanceof InitiatorApiError) {
         if (err.kind === 'aborted') return;
         if (err.kind === 'unauthorized') {
-          wipeInitiatorSession(err.message);
+          wipeInitiatorSession(err.message, true);
           return;
         }
         // Do NOT retry on 400 (§4.3)
@@ -772,7 +952,7 @@ export function InitiatorPortal() {
       if (err instanceof InitiatorApiError) {
         if (err.kind === 'aborted') return;
         if (err.kind === 'unauthorized') {
-          wipeInitiatorSession(err.message);
+          wipeInitiatorSession(err.message, true);
           return;
         }
         setCredError(err.message);
@@ -812,7 +992,7 @@ export function InitiatorPortal() {
       if (err instanceof InitiatorApiError) {
         if (err.kind === 'aborted') return;
         if (err.kind === 'unauthorized') {
-          wipeInitiatorSession(err.message);
+          wipeInitiatorSession(err.message, true);
           return;
         }
         setCredError(err.message);
@@ -826,27 +1006,13 @@ export function InitiatorPortal() {
     }
   };
 
-  const clearSubViews = () => {
-    setSelectedProbeIdForDetail(null);
-    setProbeDetail(null);
-    setDetailError(null);
-    setSelectedProbeIdForBrief(null);
-    setBriefView(null);
-    setBriefError(null);
-    setOneTimeLink(null);
-    setOneTimeRotatedKey(null);
-    if (typeof window !== 'undefined' && window.location.pathname !== '/initiator') {
-      window.history.replaceState(null, '', '/initiator');
-    }
-  };
-
   const resetToBoardList = () => {
-    clearSubViews();
+    clearSubViews({ historyMode: 'push' });
     void loadBoardAndUsage();
   };
 
   const switchWorkbenchTab = (nextTab: WorkbenchTab, refreshBoard = false) => {
-    clearSubViews();
+    clearSubViews({ historyMode: 'push' });
     setGlobalError(null);
     setActiveTab(nextTab);
     if (refreshBoard) {
@@ -930,12 +1096,7 @@ export function InitiatorPortal() {
           type="button"
           className="btn btn--danger-subtle btn--sm"
           data-testid="initiator-signout-button"
-          onClick={() => {
-            if (typeof window !== 'undefined') {
-              window.history.replaceState(null, '', '/initiator');
-            }
-            wipeInitiatorSession(null);
-          }}
+          onClick={() => wipeInitiatorSession(null, true)}
         >
           清除凭证并退出
         </button>
@@ -1013,7 +1174,7 @@ export function InitiatorPortal() {
             errorMessage={briefError}
             usage={usageSummary}
             isLoadingUsage={isLoadingUsage}
-            onRefresh={() => void openBriefReader(selectedProbeIdForBrief)}
+            onRefresh={() => void openBriefReader(selectedProbeIdForBrief, { historyMode: 'replace' })}
             onRefreshUsage={() => void loadBoardAndUsage()}
             onBack={resetToBoardList}
           />

@@ -1,5 +1,5 @@
 import { useMemo, useState } from 'react';
-import { encodeQrMatrix } from './qrCodeSvg.js';
+import { buildModalQrCode } from './qrCodeSvg.js';
 
 interface OneTimeLinkModalProps {
   respondentUrl: string;
@@ -20,7 +20,7 @@ export function OneTimeLinkModal({
 }: OneTimeLinkModalProps) {
   const [copied, setCopied] = useState<string | null>(null);
 
-  const qr = useMemo(() => encodeQrMatrix(respondentUrl, 3), [respondentUrl]);
+  const qr = useMemo(() => buildModalQrCode(respondentUrl), [respondentUrl]);
 
   const handleCopy = async () => {
     try {
@@ -59,6 +59,8 @@ export function OneTimeLinkModal({
           <svg
             className="ix-qr-svg"
             viewBox={`0 0 ${qr.viewBoxSize} ${qr.viewBoxSize}`}
+            data-matrix-size={qr.size}
+            data-quiet-zone={qr.quietZone}
             role="img"
             aria-label="受访端专属短链本地二维码"
             data-testid="short-link-qrcode"
