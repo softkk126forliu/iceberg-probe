@@ -107,7 +107,10 @@ test('§5.1 Malicious adversarial suite (Step 3c): all 9 attack vectors blocked 
   const prevKey = process.env.OPENROUTER_API_KEY;
   process.env.OPENROUTER_API_KEY = SERVER_KEY_CANARY;
 
-  const srv = createIcebergServer({ provider: makeProvider() });
+  const srv = createIcebergServer({
+    provider: makeProvider(),
+    quotaConfig: { max_turn_cost_usd: 0.01, max_turn_tokens: 1_000 },
+  });
   const { baseUrl } = await srv.listen(0);
 
   try {

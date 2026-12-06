@@ -97,7 +97,10 @@ test('§5.1 Malicious adversarial suite (Step 3b): all 6 attack vectors blocked 
     },
   };
 
-  const srv = createIcebergServer({ provider: spyProvider });
+  const srv = createIcebergServer({
+    provider: spyProvider,
+    quotaConfig: { max_turn_cost_usd: 0.01, max_turn_tokens: 1_000 },
+  });
   const { baseUrl } = await srv.listen(0);
 
   try {

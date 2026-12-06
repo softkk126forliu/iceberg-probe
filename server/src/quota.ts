@@ -12,11 +12,19 @@
 
 import type { QuotaConfig } from './types.js';
 
-export const DEFAULT_ESTIMATED_TURN_COST_USD = 0.05;
-export const DEFAULT_ESTIMATED_TURN_TOKENS = 4_000;
 export const DEFAULT_LEASE_TTL_SECONDS = 120;
 
-export const DEFAULT_QUOTA_CONFIG: QuotaConfig = {
+export type DefaultQuotaConfigBase = Omit<
+  QuotaConfig,
+  'max_turn_cost_usd' | 'max_turn_tokens'
+>;
+
+/**
+ * Base quota defaults WITHOUT `max_turn_cost_usd` or `max_turn_tokens`.
+ * Per-turn worst-case upper bounds MUST be explicitly supplied by the caller/operator
+ * so the zero-overspend reservation invariant (`reserve >= actual`) never relies on guesswork.
+ */
+export const DEFAULT_QUOTA_CONFIG: DefaultQuotaConfigBase = {
   default_max_turns: 8,
   default_max_tokens: 20_000,
   global_daily_cost_cap_usd: 5.0,
@@ -24,6 +32,65 @@ export const DEFAULT_QUOTA_CONFIG: QuotaConfig = {
   history_retention_hours: 24,
   lease_ttl_seconds: DEFAULT_LEASE_TTL_SECONDS,
 };
+
+export class InvalidQuotaConfigError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = 'InvalidQuotaConfigError';
+  }
+}
+
+export function assertValidReservationBounds(
+  costCapUsd: number,
+  tokenCap: number,
+  maxTurnCostUsd: unknown,
+  maxTurnTokens: unknown,
+): void {
+  if (typeof costCapUsd !== 'number' || !Number.isFinite(costCapUsd) || costCapUsd <= 0) {
+    throw new InvalidQuotaConfigError(
+      `Invalid global_daily_cost_cap_usd "${String(costCapUsd)}" (expected finite number > 0)`,
+    );
+  }
+  if (typeof tokenCap !== 'number' || !Number.isInteger(tokenCap) || tokenCap <= 0) {
+    throw new InvalidQuotaConfigError(
+      `Invalid global_daily_token_cap "${String(tokenCap)}" (expected positive integer)`,
+    );
+  }
+  if (
+    typeof maxTurnCostUsd !== 'number' ||
+    !Number.isFinite(maxTurnCostUsd) ||
+    maxTurnCostUsd <= 0 ||
+    maxTurnCostUsd > costCapUsd
+  ) {
+    throw new InvalidQuotaConfigError(
+      `Invalid max_turn_cost_usd "${String(maxTurnCostUsd)}" (expected finite number in (0, ${costCapUsd}])`,
+    );
+  }
+  if (
+    typeof maxTurnTokens !== 'number' ||
+    !Number.isInteger(maxTurnTokens) ||
+    maxTurnTokens <= 0 ||
+    maxTurnTokens > tokenCap
+  ) {
+    throw new InvalidQuotaConfigError(
+      `Invalid max_turn_tokens "${String(maxTurnTokens)}" (expected integer in (0, ${tokenCap}])`,
+    );
+  }
+}
+
+export function assertValidQuotaConfig(
+  cfg: Partial<QuotaConfig> | QuotaConfig,
+): asserts cfg is QuotaConfig {
+  if (!cfg || typeof cfg !== 'object') {
+    throw new InvalidQuotaConfigError('QuotaConfig must be an object');
+  }
+  assertValidReservationBounds(
+    cfg.global_daily_cost_cap_usd as number,
+    cfg.global_daily_token_cap as number,
+    cfg.max_turn_cost_usd,
+    cfg.max_turn_tokens,
+  );
+}
 
 export interface PreTurnQuotaInput {
   now_iso: string;

@@ -9,6 +9,10 @@
  *   on the same origin.
  * - Exposes a separate test-fixture helper server on `CONTROL_PORT` (default 4178) so Playwright
  *   specs can create initiators, probes, and short links without modifying `server/src/*`.
+ * - Explicitly configures `quotaConfig.{max_turn_cost_usd, max_turn_tokens}` (`E2E_MAX_TURN_COST_USD` /
+ *   `E2E_MAX_TURN_TOKENS`): values MUST be >= the mock provider's worst-case single-turn spend
+ *   and <= `global_daily_*_cap` ($5.0 / 2,000,000), otherwise either `[BUDGET_RESERVATION_OVERRUN]`
+ *   alerts pollute stderr or `createIcebergServer()` fails closed with `InvalidQuotaConfigError`.
  */
 
 import { createServer } from 'node:http';
@@ -22,6 +26,8 @@ const distDir = resolve(__dirname, '../dist');
 
 const APP_PORT = Number(process.env.E2E_APP_PORT || 4177);
 const CONTROL_PORT = Number(process.env.E2E_CONTROL_PORT || 4178);
+const E2E_MAX_TURN_COST_USD = Number(process.env.E2E_MAX_TURN_COST_USD || 0.01);
+const E2E_MAX_TURN_TOKENS = Number(process.env.E2E_MAX_TURN_TOKENS || 4000);
 
 function sleep(ms) {
   return new Promise((r) => setTimeout(r, ms));
@@ -225,6 +231,10 @@ const iceberg = createIcebergServer({
   dbPath: ':memory:',
   publicBaseUrl: `http://127.0.0.1:${APP_PORT}`,
   provider: makeDeterministicE2eProvider(),
+  quotaConfig: {
+    max_turn_cost_usd: E2E_MAX_TURN_COST_USD,
+    max_turn_tokens: E2E_MAX_TURN_TOKENS,
+  },
 });
 
 const apiHandler = createRequestHandler(iceberg.db, {

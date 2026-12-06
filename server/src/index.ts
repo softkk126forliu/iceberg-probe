@@ -25,7 +25,12 @@ import {
   ServerDatabase,
   UnsupportedNodeRuntimeError,
 } from './db.js';
-import { SessionTurnLock } from './quota.js';
+import {
+  DEFAULT_QUOTA_CONFIG,
+  InvalidQuotaConfigError,
+  SessionTurnLock,
+  assertValidQuotaConfig,
+} from './quota.js';
 import { createRequestHandler } from './routes.js';
 import { SessionDialogueService } from './session.js';
 import { SERVER_EXIT_CODES, type QuotaConfig } from './types.js';
@@ -68,6 +73,13 @@ export function createIcebergServer(options: CreateServerOptions = {}): IcebergS
     secret: options.historyEncryptionSecret,
   });
 
+  // §2.6: Fail-closed quota upper-bound validation BEFORE opening persistent SQLite files.
+  const resolvedQuotaConfig: Partial<QuotaConfig> = {
+    ...DEFAULT_QUOTA_CONFIG,
+    ...options.quotaConfig,
+  };
+  assertValidQuotaConfig(resolvedQuotaConfig);
+
   const db = new ServerDatabase(effectiveDbPath, {
     nowIso: options.nowIso,
     autoMigrate: true,
@@ -77,7 +89,7 @@ export function createIcebergServer(options: CreateServerOptions = {}): IcebergS
 
   const dialogueService = new SessionDialogueService(db, {
     provider: options.provider,
-    quotaConfig: options.quotaConfig,
+    quotaConfig: resolvedQuotaConfig,
     historyEncryptionKey: sharedEncryptionKey,
     crisisClassifierMode: options.crisisClassifierMode,
     sharedTurnLock,
@@ -86,9 +98,9 @@ export function createIcebergServer(options: CreateServerOptions = {}): IcebergS
 
   const approvalService = new SessionApprovalService(db, {
     historyEncryptionKey: sharedEncryptionKey,
-    historyRetentionHours: options.quotaConfig?.history_retention_hours,
+    historyRetentionHours: resolvedQuotaConfig.history_retention_hours,
     deliveryRetentionDays: options.deliveryRetentionDays,
-    leaseTtlSeconds: options.quotaConfig?.lease_ttl_seconds,
+    leaseTtlSeconds: resolvedQuotaConfig.lease_ttl_seconds,
     sharedTurnLock,
     nowIso: options.nowIso,
   });
@@ -186,6 +198,36 @@ async function main(): Promise<void> {
       secret: process.env.ICEBERG_HISTORY_ENCRYPTION_SECRET,
     });
 
+    const maxTurnCostRaw = process.env.ICEBERG_MAX_TURN_COST_USD?.trim();
+    if (!maxTurnCostRaw) {
+      console.error(
+        '[INVALID CONFIG] Missing required environment variable ICEBERG_MAX_TURN_COST_USD',
+      );
+      process.exit(SERVER_EXIT_CODES.INVALID_CONFIG);
+    }
+    const maxTurnCostUsd = Number(maxTurnCostRaw);
+    if (!Number.isFinite(maxTurnCostUsd) || maxTurnCostUsd <= 0) {
+      console.error(
+        `[INVALID CONFIG] Invalid ICEBERG_MAX_TURN_COST_USD "${maxTurnCostRaw}" (expected finite number > 0)`,
+      );
+      process.exit(SERVER_EXIT_CODES.INVALID_CONFIG);
+    }
+
+    const maxTurnTokensRaw = process.env.ICEBERG_MAX_TURN_TOKENS?.trim();
+    if (!maxTurnTokensRaw) {
+      console.error(
+        '[INVALID CONFIG] Missing required environment variable ICEBERG_MAX_TURN_TOKENS',
+      );
+      process.exit(SERVER_EXIT_CODES.INVALID_CONFIG);
+    }
+    const maxTurnTokens = Number(maxTurnTokensRaw);
+    if (!Number.isInteger(maxTurnTokens) || maxTurnTokens <= 0) {
+      console.error(
+        `[INVALID CONFIG] Invalid ICEBERG_MAX_TURN_TOKENS "${maxTurnTokensRaw}" (expected positive integer)`,
+      );
+      process.exit(SERVER_EXIT_CODES.INVALID_CONFIG);
+    }
+
     // Auto-create parent directory for the default persistent path (`./data/iceberg.sqlite`).
     // Explicit invalid paths (e.g. `/nonexistent-dir/db.sqlite`) are NOT auto-mkdir'd so
     // filesystem/permission errors surface cleanly as RUNTIME_ERROR (exit code 1).
@@ -196,8 +238,11 @@ async function main(): Promise<void> {
       dbPath,
       publicBaseUrl,
       provider,
-      quotaConfig:
-        globalDailyCap !== undefined ? { global_daily_cost_cap_usd: globalDailyCap } : undefined,
+      quotaConfig: {
+        ...(globalDailyCap !== undefined ? { global_daily_cost_cap_usd: globalDailyCap } : {}),
+        max_turn_cost_usd: maxTurnCostUsd,
+        max_turn_tokens: maxTurnTokens,
+      },
       historyEncryptionSecret: process.env.ICEBERG_HISTORY_ENCRYPTION_SECRET,
     });
     const bound = await server.listen(port, host);
@@ -211,7 +256,7 @@ async function main(): Promise<void> {
     process.once('SIGINT', shutdown);
     process.once('SIGTERM', shutdown);
   } catch (err) {
-    if (err instanceof InvalidEncryptionConfigError) {
+    if (err instanceof InvalidEncryptionConfigError || err instanceof InvalidQuotaConfigError) {
       console.error(`[INVALID CONFIG] ${err.message}`);
       process.exit(SERVER_EXIT_CODES.INVALID_CONFIG);
     }
