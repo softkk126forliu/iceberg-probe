@@ -75,6 +75,14 @@ function isNonEmptyString(v: unknown): v is string {
   return typeof v === 'string' && v.trim().length > 0;
 }
 
+function isIsoDate(v: unknown): boolean {
+  return (
+    typeof v === 'string' &&
+    /^\d{4}-\d{2}-\d{2}(T[\d:.]+Z)?$/.test(v) &&
+    !Number.isNaN(Date.parse(v))
+  );
+}
+
 function fail(filePath: string, itemLabel: string, message: string): never {
   throw new Error(`Invalid annotation schema in ${filePath} (${itemLabel}): ${message}`);
 }
@@ -178,6 +186,12 @@ export function validateDatasetTags(
     fail(filePath, itemLabel, 'split and provenance must be present together');
   }
   assertEnum(raw.split, SPLITS, filePath, itemLabel, 'split');
+  if (raw.version !== undefined && (!Number.isInteger(raw.version) || (raw.version as number) < 1)) {
+    fail(filePath, itemLabel, 'version must be a positive integer');
+  }
+  if (raw.frozen_at !== undefined && !isIsoDate(raw.frozen_at)) {
+    fail(filePath, itemLabel, 'frozen_at must be an ISO-8601 date or timestamp');
+  }
   const prov = raw.provenance;
   if (!isPlainObject(prov)) {
     fail(filePath, itemLabel, 'provenance must be an object');
@@ -185,6 +199,9 @@ export function validateDatasetTags(
   assertEnum(prov.kind, PROVENANCE_KINDS, filePath, itemLabel, 'provenance.kind');
   if (!isNonEmptyString(prov.pipeline_version)) {
     fail(filePath, itemLabel, 'provenance.pipeline_version must be a non-empty string');
+  }
+  if (prov.slot !== undefined && !isPlainObject(prov.slot)) {
+    fail(filePath, itemLabel, 'provenance.slot must be an object');
   }
   if (prov.seed !== undefined && (typeof prov.seed !== 'number' || !Number.isInteger(prov.seed))) {
     fail(filePath, itemLabel, 'provenance.seed must be an integer');

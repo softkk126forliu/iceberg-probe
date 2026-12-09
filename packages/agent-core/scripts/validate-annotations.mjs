@@ -20,7 +20,10 @@
 import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 
-const ANNOTATION_DIR = fileURLToPath(new URL('../../../evals/annotations/', import.meta.url));
+// ANNOTATIONS_DIR（仅测试用）可指向临时目录，以便校验 datagen 的输出而不动仓库数据。
+const ANNOTATION_DIR = process.env.ANNOTATIONS_DIR
+  ? process.env.ANNOTATIONS_DIR.replace(/\/?$/, '/')
+  : fileURLToPath(new URL('../../../evals/annotations/', import.meta.url));
 const CANDIDATES_SUBDIR = 'candidates/';
 const SCHEMA_DIST = new URL('../../../evals/dist/schema.js', import.meta.url);
 

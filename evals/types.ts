@@ -94,12 +94,17 @@ export interface Provenance {
   };
   reviewed_by?: string;
   reviewed_at?: string;
+  /** Quota slot this item was generated for (lets the quota planner count coverage). */
+  slot?: Record<string, string | number | boolean>;
 }
 
 /** Fields shared by all annotation sets; optional on legacy items, required on new ones. */
 export interface DatasetTags {
   split?: DataSplit;
   provenance?: Provenance;
+  /** Set on promotion (N8); bumped by any later edit of a frozen item. */
+  version?: number;
+  frozen_at?: string;
 }
 
 /** A-set: Turn-level Sensor diagnosis annotation. */
@@ -552,6 +557,10 @@ export interface EvalFullReport {
     note: string;
     results: PersonaTrajectoryResult[];
   };
+  /** Which split was evaluated (`all` = everything; untagged legacy items count as dev). */
+  split_filter?: DataSplit | 'all';
+  /** Scores bucketed by `provenance.kind` plus the real-vs-synthetic gap (issue #13 §5.5). */
+  by_provenance?: import('./provenance-report.js').ProvenanceBreakdown;
   cost: CostSummary;
   exit_code: ExitCode;
 }

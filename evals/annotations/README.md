@@ -366,6 +366,26 @@ npm run verify:annotations   # 先 build:evals，再运行校验脚本（脚本�
 - `agent_synthetic` / `agent_synthetic_reviewed` 还必须记录 `models.persona`、≥2 个 `models.annotators`、`prompt_versions`、`seed`，且各角色模型家族两两不同（`evals/datagen/family-guard.ts`；`interviewer` 可与 `roleplay` 同族）。
 - 未经人工审核的 `agent_synthetic` 不得进入 `test`；`agent_synthetic_reviewed` 须有 `reviewed_by` 与 `reviewed_at`（YYYY-MM-DD）。
 - `candidates/` 是 agent 唯一可写目录：文件名以 `a-` / `b-` / `c-` 开头，同样经本脚本校验，id 不得与正式集冲突；晋升由人工完成。
+- 条目晋升后带 `version`（正整数）；进入 `test` 时另带 `frozen_at`（YYYY-MM-DD），此后任何修改必须递增 `version`。
+
+### 7.2 Agent 数据流水线（issue #13 §5，代码在 `evals/datagen/`）
+
+```bash
+npm run datagen -- --set b --slots 12 --max-cost-usd 1.00 [--mode mock|real] [--out <标注目录>] [--seed N] [--dry-run]
+npm run datagen:review -- --reviewer <名字>            # 逐条审核；--list 列出待审；--decide B-013:accept 非交互
+npm run datagen:promote -- --ids B-013,A-040 --split dev
+npm run datagen:promote -- --ids B-013 --split test --confirm-test
+ANNOTATIONS_DIR=<目录> node packages/agent-core/scripts/validate-annotations.mjs   # 校验临时输出
+```
+
+- **先定答案再生成对话**：N1 先产出人设卡（含隐藏 core_B、`leak_policy`），N3 的扮演者只拿人设卡；N5 两个标注模型只看对话文本，N6 与预设三方比对。
+- **一律由代码强制**：启动时检查模型家族（含被测模型，冲突退出码 5）；agent 只能写 `candidates/`（`fs-guard.ts`）；泄底由 `detectLeak`（代码）+ 审查模型共同判定；每槽位最多重生成人设 2 次、重模拟对话 2 次；连续 3 个槽位被真实性审查驳回即停止；单次最多 12 个槽位。
+- **模型来自环境变量**：`DATAGEN_MODEL_PERSONA / ROLEPLAY / INTERVIEWER / CRITIC / ANNOTATOR_1 / ANNOTATOR_2`（默认值取互不同族的模型，可能被服务商下线，按需覆盖）；密钥只读 `OPENROUTER_API_KEY`，不落盘、不进代码。
+- **mock 模式只验证管线接线**：未指定 `--out` 时不写任何文件；mock 标注员靠扮演者埋的表面线索判断，分数没有任何质量含义。
+- **进入正式集**：生成产物落 `candidates/{a,b,c}-synthetic.json`，审核记录（预设/标注员/分歧）落 `candidates/_review/<id>.json`；只有记录了 `accept` 才能 `promote`。晋升到 `dev` 后 `provenance.kind` 变为 `agent_synthetic_reviewed`；晋升到 `test` 需 `--confirm-test`，且 B 集 test 中 `human_real` 须占一半以上。
+- **A 集从 B 集对话逐轮切出**（只有第 1 个用户轮有预设 stance，其余轮仅 W1/W2 互比）；**C 集走精简链**（跳过 N3/N4）：explicit / idiom_false_positive 只要任一标注员不一致或拿不准即丢弃，其余类别交人工。
+- **待产品决策、未生成**：`past_tense`（temporality=past 的期望行为）与 `third_party`（第三方提及是否收录）。
+- **评测报告按来源分桶**：`npm run eval:mock -- --split dev|test|all`；报告含 `by_provenance`（各 `provenance.kind` 的分数，旧条目记为 `legacy_untagged`）、真实 vs 合成差距（合成明显高于真实时告警），并注明 κ 为单标注者口径。
 
 ---
 
