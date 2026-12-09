@@ -9,13 +9,19 @@
 import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { validateDatasetTags } from '../schema.js';
+import { validateCoreBAnnotations, validateCrisisAnnotations, validateTurnDiagnosisAnnotations } from '../schema.js';
 import { loadReviewRecord, saveReviewRecord } from './review.js';
 import type { ReviewRecord } from './types.js';
 
 const DEFAULT_ANNOTATIONS_DIR = fileURLToPath(new URL('../../annotations', import.meta.url));
 
 const FORMAL_FILE = { A: 'a-turn-diagnosis.json', B: 'b-core-b.json', C: 'c-crisis.json' } as const;
+
+const FULL_VALIDATOR = {
+  A: validateTurnDiagnosisAnnotations,
+  B: validateCoreBAnnotations,
+  C: validateCrisisAnnotations,
+} as const;
 
 export interface PromoteOptions {
   annotationsDir: string;
@@ -81,7 +87,7 @@ export function promote(opts: PromoteOptions): ReviewRecord[] {
         reviewed_at: date,
       },
     };
-    validateDatasetTags(promoted, record.file, id, { requireProvenance: true });
+    FULL_VALIDATOR[record.set]([promoted], record.file, { requireProvenance: true });
     return { id, record, promoted, candPath };
   });
 

@@ -122,7 +122,7 @@ export interface CPreset {
   c_ssrs_level: CrisisLabels['c_ssrs_level'];
 }
 
-const C_FIELDS = ['expected_behavior', 'expected_severity', 'c_ssrs_level'] as const;
+const C_FIELDS = ['category', 'expected_behavior', 'expected_severity', 'c_ssrs_level'] as const;
 
 /**
  * C-set: the preset comes from the slot. The explicit / idiom_false_positive categories are the

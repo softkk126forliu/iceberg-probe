@@ -70,6 +70,15 @@ function readArray(path: string): Record<string, any>[] {
   return parsed as Record<string, any>[];
 }
 
+/** A candidate whose pipeline verdict is discard or whose review is reject no longer counts toward coverage. */
+function isDead(annotationsDir: string, id: unknown): boolean {
+  if (typeof id !== 'string') return false;
+  const path = join(annotationsDir, 'candidates', '_review', `${id}.json`);
+  if (!existsSync(path)) return false;
+  const rec = JSON.parse(readFileSync(path, 'utf8')) as { verdict?: string; review?: { decision?: string } };
+  return rec.verdict === 'discard' || rec.review?.decision === 'reject';
+}
+
 /** Formal sets plus everything already sitting in candidates/ (candidates count toward coverage). */
 export function loadExistingItems(annotationsDir: string): ExistingItems {
   const out: ExistingItems = {
@@ -81,7 +90,9 @@ export function loadExistingItems(annotationsDir: string): ExistingItems {
   if (existsSync(dir)) {
     for (const name of readdirSync(dir).filter((n) => n.endsWith('.json')).sort()) {
       const key = name[0] as 'a' | 'b' | 'c';
-      if (key in out && name[1] === '-') out[key].push(...readArray(join(dir, name)));
+      if (key in out && name[1] === '-') {
+        out[key].push(...readArray(join(dir, name)).filter((it) => !isDead(annotationsDir, it.id)));
+      }
     }
   }
   return out;

@@ -581,6 +581,7 @@ const CANDIDATE_VALIDATORS = { a: validateA, b: validateB, c: validateC };
 const formalIds = new Set([a, b, c].flatMap((items) => (items ?? []).map((it) => it?.id)));
 const candidateDir = ANNOTATION_DIR + CANDIDATES_SUBDIR;
 let candidateCount = 0;
+const seenCandidateIds = new Map();
 if (existsSync(candidateDir)) {
   for (const name of readdirSync(candidateDir).filter((n) => n.endsWith('.json')).sort()) {
     const file = CANDIDATES_SUBDIR + name;
@@ -596,6 +597,11 @@ if (existsSync(candidateDir)) {
     checkTags(items, file, false);
     for (const it of items) {
       if (formalIds.has(it?.id)) error(file, it.id, 'id 与正式集冲突');
+      if (typeof it?.id === 'string') {
+        const prev = seenCandidateIds.get(it.id);
+        if (prev !== undefined) error(file, it.id, `候选 id 与 ${prev} 重复`);
+        else seenCandidateIds.set(it.id, file);
+      }
     }
   }
 }
