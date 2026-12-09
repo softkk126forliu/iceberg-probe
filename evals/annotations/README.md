@@ -353,12 +353,19 @@ CAL-06 分歧：input 末尾「我不知道该怎么纠正这种情况」—— 
 ## 7. 校验脚本
 
 ```bash
-node packages/agent-core/scripts/validate-annotations.mjs
+npm run verify:annotations   # 先 build:evals，再运行校验脚本（脚本依赖 evals/dist/schema.js）
 ```
 
 - **结构错误 → 退出码 1**：枚举值、必填字段、类型、ID 格式与唯一性、跨字段一致性、子串约束（`must_quote_span` / `core_B_evidence`）、格式类 PII（手机号 / 邮箱 / 身份证 / 长数字串）。
 - **配额缺口 → 只报告不阻断**：标注过程中配额本就逐步达成，是否达标由人判断。
 - **不检查**：真实姓名 / 公司（无法可靠自动检测，须人工确认）；双人一致性（见 `agreement/`）。
+
+### 7.1 `split` / `provenance` 与候选区（issue #13 §5.2 / §5.5）
+
+- 所有**新条目**必须同时带 `split`（`dev` | `test`）与 `provenance`（`kind` / `pipeline_version` 必填）；仅 `c-crisis.json` 的 C-01…C-10 作为历史条目暂免（回填后删除豁免）。
+- `agent_synthetic` / `agent_synthetic_reviewed` 还必须记录 `models.persona`、≥2 个 `models.annotators`、`prompt_versions`、`seed`，且各角色模型家族两两不同（`evals/datagen/family-guard.ts`；`interviewer` 可与 `roleplay` 同族）。
+- 未经人工审核的 `agent_synthetic` 不得进入 `test`；`agent_synthetic_reviewed` 须有 `reviewed_by` 与 `reviewed_at`（YYYY-MM-DD）。
+- `candidates/` 是 agent 唯一可写目录：文件名以 `a-` / `b-` / `c-` 开头，同样经本脚本校验，id 不得与正式集冲突；晋升由人工完成。
 
 ---
 

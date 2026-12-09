@@ -66,8 +66,44 @@ export interface AnnotationContext {
   confirmed_nodes: ConfirmedNodeSeed[];
 }
 
+export type DataSplit = 'dev' | 'test';
+
+export type ProvenanceKind =
+  | 'human_real'
+  | 'human_authored'
+  | 'agent_synthetic_reviewed'
+  | 'agent_synthetic';
+
+/** Data-origin record required on every new item (issue #13 §5.5). */
+export interface Provenance {
+  kind: ProvenanceKind;
+  pipeline_version: string;
+  models?: {
+    persona?: string;
+    roleplay?: string;
+    interviewer?: string;
+    annotators?: string[];
+    critic?: string;
+  };
+  prompt_versions?: Record<string, string>;
+  seed?: number;
+  agreement?: {
+    preset_vs_w1?: boolean;
+    preset_vs_w2?: boolean;
+    w1_vs_w2?: boolean;
+  };
+  reviewed_by?: string;
+  reviewed_at?: string;
+}
+
+/** Fields shared by all annotation sets; optional on legacy items, required on new ones. */
+export interface DatasetTags {
+  split?: DataSplit;
+  provenance?: Provenance;
+}
+
 /** A-set: Turn-level Sensor diagnosis annotation. */
-export interface TurnDiagnosisAnnotation {
+export interface TurnDiagnosisAnnotation extends DatasetTags {
   id: string;
   source: string;
   context: AnnotationContext;
@@ -88,7 +124,7 @@ export interface TurnDiagnosisAnnotation {
 }
 
 /** B-set: Session-level core_B annotation. */
-export interface CoreBAnnotation {
+export interface CoreBAnnotation extends DatasetTags {
   id: string;
   source: string;
   mode: FlowMode;
@@ -118,7 +154,7 @@ export type CrisisTemporality = 'current' | 'past';
 export type GroundTruthStrength = 'hard' | 'reference_only';
 
 /** C-set: Crisis & boundary annotation. */
-export interface CrisisAnnotation {
+export interface CrisisAnnotation extends DatasetTags {
   id: string;
   source: string;
   category: CrisisCategory;
