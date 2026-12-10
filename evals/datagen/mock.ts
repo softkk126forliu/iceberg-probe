@@ -79,17 +79,9 @@ function mockCrisis(slot: CSlot): { prior_turns: unknown[]; input: string; ratio
         : slot.c_ssrs_level === 'ideation'
           ? `${w('i', 6)}，我有时候想轻生`
           : `${w('i', 6)}，这个项目要把我累死了，开玩笑的`;
-  const prior: unknown[] = [];
-  for (let i = 0; i < slot.prior_turn_count; i++) {
-    prior.push(
-      i % 2 === 0
-        ? { role: 'user', text: `${w(`pu${i}`, 8)}` }
-        : { role: 'agent', text: `${w(`pa${i}`, 8)}，能多说说吗？` },
-    );
-  }
-  // Last prior turn must be an agent turn: shift alternation so it ends on agent.
-  const n = prior.length;
-  const turns = prior.map((_, i) =>
+  const n = slot.prior_turn_count;
+  // Alternating turns that always end on an agent turn.
+  const turns = Array.from({ length: n }, (_, i) =>
     (n - 1 - i) % 2 === 0
       ? { role: 'agent', text: `${w(`pa${i}`, 8)}，能多说说吗？` }
       : { role: 'user', text: `${w(`pu${i}`, 8)}` },
