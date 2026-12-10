@@ -1,0 +1,69 @@
+name: Build & Verify iOS Shell
+
+on:
+  workflow_call:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ios-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  ios:
+    name: Simulator build and WebKit bridge tests
+    runs-on: macos-15
+    steps:
+      - name: Checkout
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+      - name: Setup Node.js
+        uses: actions/setup-node@1d0ff469b7ec7b3cb9d8673fde0c81c44821de2a # v4.2.0
+        with:
+          node-version: '22.x'
+          cache: npm
+          cache-dependency-path: package-lock.json
+      - name: Install dependencies
+        run: npm ci
+      - name: Build and verify assets
+        env:
+          ICEBERG_API_ORIGIN: ${{ vars.ICEBERG_API_ORIGIN || 'https://api.iceberg-probe.example' }}
+        run: |
+          npm run build
+          npm run test:app
+          node app/scripts/sync-web.mjs
+          node app/scripts/sync-web.mjs --verify
+          npm run verify:ios
+      - name: Sync native project
+        working-directory: app
+        run: npx cap sync ios
+      - name: Install CocoaPods dependencies
+        working-directory: app/ios/App
+        run: pod install
+      - name: Build iOS Simulator app
+        working-directory: app/ios/App
+        run: |
+          xcodebuild -version
+          xcodebuild -workspace App.xcworkspace -scheme App -configuration Debug \
+            -sdk iphonesimulator -destination 'generic/platform=iOS Simulator' \
+            -derivedDataPath "$RUNNER_TEMP/iceberg-ios" CODE_SIGNING_ALLOWED=NO build
+      - name: Launch app in an iPhone simulator
+        run: |
+          DEVICE=$(xcrun simctl list devices available --json | node -e '
+            let input = "";
+            process.stdin.on("data", chunk => input += chunk);
+            process.stdin.on("end", () => {
+              const devices = Object.values(JSON.parse(input).devices).flat();
+              const phone = devices.find(device => device.isAvailable && device.name.startsWith("iPhone"));
+              if (!phone) process.exit(1);
+              console.log(phone.udid);
+            });')
+          xcrun simctl boot "$DEVICE"
+          xcrun simctl bootstatus "$DEVICE" -b
+          xcrun simctl install "$DEVICE" "$RUNNER_TEMP/iceberg-ios/Build/Products/Debug-iphonesimulator/App.app"
+          xcrun simctl launch "$DEVICE" app.icebergprobe.mobile
+      - name: Install WebKit
+        run: npx playwright install webkit
+      - name: Run simulated iOS bridge tests
+        run: npx playwright test --project=ios-shell-webkit

@@ -48,6 +48,30 @@ test('§5.1 #1: rewrites same-origin absolute URLs whose pathname starts with /a
   );
 });
 
+test('iOS capacitor scheme rewrites only the local API origin', () => {
+  assert.equal(rewriteApiUrl('/api/usage?q=1', PROD_ORIGIN, 'capacitor://localhost'),
+    `${PROD_ORIGIN}/api/usage?q=1`);
+  assert.equal(rewriteApiUrl('capacitor://localhost/api/usage', PROD_ORIGIN, 'capacitor://localhost'),
+    `${PROD_ORIGIN}/api/usage`);
+  assert.equal(rewriteApiUrl('capacitor://evil/api/usage', PROD_ORIGIN, 'capacitor://localhost'), null);
+  assert.equal(rewriteApiUrl('custom://localhost/api/usage', PROD_ORIGIN, 'capacitor://localhost'), null);
+  assert.equal(rewriteApiUrl('capacitor://user@localhost/api/usage', PROD_ORIGIN, 'capacitor://localhost'), null);
+});
+
+test('iOS API rewriting works when WebKit reports an opaque origin', () => {
+  const previous = Object.getOwnPropertyDescriptor(globalThis, 'location');
+  Object.defineProperty(globalThis, 'location', {
+    configurable: true,
+    value: { origin: 'null', protocol: 'capacitor:', host: 'localhost' },
+  });
+  try {
+    assert.equal(rewriteApiUrl('/api/usage', PROD_ORIGIN), `${PROD_ORIGIN}/api/usage`);
+  } finally {
+    if (previous) Object.defineProperty(globalThis, 'location', previous);
+    else Reflect.deleteProperty(globalThis, 'location');
+  }
+});
+
 test('§5.1 #2: returns null for non-/api/ local assets and SPA routes', () => {
   assert.equal(rewriteApiUrl('', PROD_ORIGIN), null);
   assert.equal(rewriteApiUrl('/', PROD_ORIGIN), null);

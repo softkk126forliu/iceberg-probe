@@ -1,7 +1,7 @@
 import type { CapacitorConfig } from '@capacitor/cli';
 
 /**
- * Capacitor 6 Android Shell Configuration (§0, §3, §5, §8).
+ * Capacitor 6 mobile shell configuration.
  *
  * Security invariants:
  *  - `server.androidScheme: 'https'` + `cleartext: false`: WebView runs on `https://localhost`,
@@ -21,6 +21,7 @@ const config: CapacitorConfig = {
   loggingBehavior: 'none',
   server: {
     androidScheme: 'https',
+    iosScheme: 'capacitor',
     cleartext: false,
   },
   android: {

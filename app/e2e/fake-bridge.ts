@@ -38,6 +38,7 @@ export interface RecordedShareCall {
 }
 
 export interface FakeBridgeOptions {
+  platform?: 'android' | 'ios';
   launchUrl?: string;
   launchUrlDelayMs?: number;
   onHttpRequest?: (
@@ -139,7 +140,7 @@ export async function installFakeCapacitorBridge(
   });
 
   await page.addInitScript(
-    (initCfg: { launchUrl?: string; launchUrlDelayMs?: number }) => {
+    (initCfg: { platform?: 'android' | 'ios'; launchUrl?: string; launchUrlDelayMs?: number }) => {
       const listeners: Record<string, Array<(payload: unknown) => void>> = {
         backButton: [],
         appUrlOpen: [],
@@ -158,12 +159,13 @@ export async function installFakeCapacitorBridge(
 
       w.Capacitor = {
         isNativePlatform: () => true,
-        getPlatform: () => 'android',
+        getPlatform: () => initCfg.platform ?? 'android',
         Plugins: {
-          CapacitorHttp: {
-            request: (opts: unknown) =>
-              (w.__e2eCapHttpRequest as (o: unknown) => Promise<unknown>)(opts),
-          },
+          ...(initCfg.platform === 'ios'
+            ? { IcebergHttp: { request: (opts: unknown) =>
+                (w.__e2eCapHttpRequest as (o: unknown) => Promise<unknown>)(opts) } }
+            : { CapacitorHttp: { request: (opts: unknown) =>
+                (w.__e2eCapHttpRequest as (o: unknown) => Promise<unknown>)(opts) } }),
           App: {
             getLaunchUrl: () =>
               new Promise<{ url?: string } | undefined>((resolve) => {
@@ -218,6 +220,7 @@ export async function installFakeCapacitorBridge(
       };
     },
     {
+      platform: options.platform,
       launchUrl: options.launchUrl,
       launchUrlDelayMs: options.launchUrlDelayMs,
     },

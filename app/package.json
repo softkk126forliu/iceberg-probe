@@ -3,23 +3,27 @@
   "version": "0.1.0",
   "private": true,
   "type": "module",
-  "description": "Iceberg Probe — Capacitor 6 Android Shell & Native HTTP Adapter",
+  "description": "Iceberg Probe — Capacitor 6 mobile shell & native HTTP adapter",
   "scripts": {
     "build": "tsc -p tsconfig.json",
     "typecheck": "tsc -p tsconfig.json --noEmit && tsc -p tsconfig.test.json --noEmit && tsc -p tsconfig.e2e.json --noEmit",
     "test": "npm run build && tsc -p tsconfig.test.json && node --test .test-dist/test/*.test.js",
     "sync:web": "node scripts/sync-web.mjs",
     "verify:manifest": "node scripts/verify-android-manifest.mjs",
-    "cap:sync": "cap sync android"
+    "verify:ios": "node scripts/verify-ios-plist.mjs",
+    "cap:sync": "cap sync android",
+    "cap:sync:ios": "cap sync ios"
   },
   "dependencies": {
     "@capacitor/android": "6.2.4",
     "@capacitor/app": "6.0.3",
     "@capacitor/core": "6.2.4",
+    "@capacitor/ios": "6.2.4",
     "@capacitor/keyboard": "6.0.4",
     "@capacitor/share": "6.0.4"
   },
   "devDependencies": {
-    "@capacitor/cli": "6.2.4"
+    "@capacitor/cli": "6.2.4",
+    "plist": "3.1.1"
   }
 }

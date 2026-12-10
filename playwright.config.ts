@@ -32,7 +32,18 @@ export default defineConfig({
     {
       name: 'app-shell-e2e',
       testDir: resolve(__dirname, 'app', 'e2e'),
+      testIgnore: '**/ios-shell.spec.ts',
       use: {
+        baseURL: `http://127.0.0.1:${APP_SHELL_PORT}`,
+      },
+    },
+    {
+      name: 'ios-shell-webkit',
+      testDir: resolve(__dirname, 'app', 'e2e'),
+      testMatch: '**/ios-shell.spec.ts',
+      use: {
+        browserName: 'webkit',
+        permissions: [],
         baseURL: `http://127.0.0.1:${APP_SHELL_PORT}`,
       },
     },

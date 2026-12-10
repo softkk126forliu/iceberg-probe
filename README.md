@@ -17,6 +17,7 @@ iceberg-probe/
 ├── web/                     # Step 4a/4b: 移动端优先双角色前端（受访端 + 发起人工作台 + 精简 X-Ray，6 单测 + 35 E2E）
 ├── app/                     # Step 5: Capacitor 6 Android 原生壳、CapacitorHttp 适配层与模拟桥 E2E（23 单测 + 13 E2E）
 │   ├── android/             # Capacitor 生成的 Android 原生工程（仅申请 INTERNET，禁明文 HTTP）
+│   ├── ios/                 # Capacitor iOS 工程及无 Cookie 的原生 HTTP 桥
 │   ├── scripts/             # sync-web.mjs（资产同步 + SHA-256 清单 + CSP 断言）与 AndroidManifest 权限校验
 │   ├── src/                 # httpAdapter / nativeFetch / deepLink / shareBridge / runtimeBoot
 │   ├── test/                # Node 原生单测（纯函数与构建期安全校验）
@@ -57,7 +58,7 @@ API_UPSTREAM=http://127.0.0.1:8787 npm run start --workspace=@iceberg/web
 ## 3. 全量回归与验证命令
 
 ```bash
-# 一键全量校验（typecheck + 全包单测 + evals + build:web + sync-web + 清单核验 + AndroidManifest 校验）
+# 一键全量校验（typecheck + 全包单测 + evals + Web 资产、Android 清单与 iOS plist 校验）
 npm run verify
 
 # 分项执行
@@ -99,6 +100,24 @@ GitHub Actions 工作流 `.github/workflows/build-android.yml` 在每次 `push`�
 - **`release` Job（可选）**：当仓库配置齐备 `ANDROID_KEYSTORE_BASE64`、`ANDROID_KEYSTORE_PASSWORD`、`ANDROID_KEY_ALIAS`、`ANDROID_KEY_PASSWORD` 四项 Secrets 且位于 `main` 或手动触发时自动编译签名 Release APK，签完立即销毁临时密钥库；未配置 Secrets 时自动跳过且不使工作流失败。
 
 ---
+
+### 4.3 iOS 工程
+
+在 macOS 上安装 Xcode、CocoaPods、Node 22 后执行：
+
+```bash
+npm ci
+ICEBERG_API_ORIGIN=https://your-api.example.com npm run sync:web
+npm run verify:ios
+npm run cap:sync:ios --workspace=@iceberg/app
+open app/ios/App/App.xcworkspace
+```
+
+选择模拟器或配置 Apple 开发团队后运行。`ICEBERG_API_ORIGIN` 编译进应用，是公开配置而非密钥；未设置时使用不可用于生产的示例域名。切勿将服务端 LLM API key 或签名证书打包进应用。
+
+iOS 使用 `capacitor://localhost` 加载本地资源，API 请求经 `IcebergHttp` 的临时 URLSession 发送，不保存 Cookie、不跟随重定向；其他适配层与 Android 共用。`npm run verify:ios` 检查 ATS、权限声明、URL scheme 和追踪配置。`.github/workflows/build-ios.yml` 构建未签名的模拟器应用并运行 WebKit 模拟桥测试；该测试不等同于真实 WKWebView 或设备验证。
+
+**发布前仍需完成**：配置真实 API 域名、Apple 签名与 App Store Connect、正式图标和启动图、隐私政策及隐私申报，验证真机网络/键盘/分享/深链及安全策略，再执行签名归档和 TestFlight 分发。当前仅注册 `icebergprobe://app/...` 自定义协议，不会自动打开 HTTPS 短链；Universal Links 需要确认域名、配置 Associated Domains 与托管 AASA。自定义协议可能被其他应用注册，不应作为可信身份来源。原生工程的最低 iOS 版本为 13.0，正式支持范围需要真机验证。
 
 ## 5. 已知限制（Known Limitations）
 

@@ -48,8 +48,10 @@ export interface CapacitorKeyboardPluginLike {
 }
 
 export interface CapacitorGlobalLike {
+  getPlatform?: () => string;
   Plugins?: {
     CapacitorHttp?: CapacitorHttpPluginLike;
+    IcebergHttp?: CapacitorHttpPluginLike;
     App?: CapacitorAppPluginLike;
     Share?: CapacitorSharePluginLike;
     Keyboard?: CapacitorKeyboardPluginLike;
@@ -262,7 +264,9 @@ export async function bootAppShell(config: BootAppShellConfig): Promise<void> {
   globalThis.fetch = createNativeFetch({
     apiOrigin: validatedOrigin,
     originalFetch,
-    getHttpPlugin: () => getCapacitorPlugins().CapacitorHttp,
+    getHttpPlugin: () => globalThis.Capacitor?.getPlatform?.() === 'ios'
+      ? getCapacitorPlugins().IcebergHttp
+      : getCapacitorPlugins().CapacitorHttp,
   });
 
   const { resetSpaDepth } = installBackButtonAndHistoryTracker();

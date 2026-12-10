@@ -99,7 +99,22 @@ function resolveDefaultAppOrigin(): string {
   ) {
     return globalThis.location.origin;
   }
+  if (
+    typeof globalThis.location !== 'undefined' &&
+    globalThis.location.protocol === 'capacitor:' &&
+    globalThis.location.host === 'localhost'
+  ) {
+    return 'capacitor://localhost';
+  }
   return 'https://localhost';
+}
+
+function isSameAppOrigin(url: URL, appOrigin: string): boolean {
+  if (appOrigin === 'capacitor://localhost') {
+    return url.protocol === 'capacitor:' && url.host === 'localhost' &&
+      !url.username && !url.password;
+  }
+  return url.origin !== 'null' && url.origin === appOrigin;
 }
 
 /**
@@ -147,7 +162,7 @@ export function rewriteApiUrl(
       return null;
     }
 
-    if (parsed.origin !== effectiveAppOrigin || !parsed.pathname.startsWith('/api/')) {
+    if (!isSameAppOrigin(parsed, effectiveAppOrigin) || !parsed.pathname.startsWith('/api/')) {
       return null;
     }
 
@@ -181,7 +196,7 @@ export function rewriteApiUrl(
     }
 
     // Cross-origin absolute URLs MUST return `null` (§5.1 #3)
-    if (parsed.origin !== effectiveAppOrigin) {
+    if (!isSameAppOrigin(parsed, effectiveAppOrigin)) {
       return null;
     }
 

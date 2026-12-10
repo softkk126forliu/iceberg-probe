@@ -52,8 +52,23 @@ const manifestModPromise = import(
   new URL('../../scripts/verify-android-manifest.mjs', import.meta.url).href
 ) as Promise<VerifyManifestModule>;
 
+const iosModPromise = import(
+  new URL('../../scripts/verify-ios-plist.mjs', import.meta.url).href
+) as Promise<{ verifyIosPlists(info: string, privacy: string): void }>;
+
 const __dirname = fileURLToPath(new URL('.', import.meta.url));
 const appRoot = resolve(__dirname, '..', '..');
+
+test('iOS plist verifier rejects ATS exceptions, permissions and tracking', async () => {
+  const { verifyIosPlists } = await iosModPromise;
+  const info = readFileSync(resolve(appRoot, 'ios/App/App/Info.plist'), 'utf8');
+  const privacy = readFileSync(resolve(appRoot, 'ios/App/App/PrivacyInfo.xcprivacy'), 'utf8');
+  verifyIosPlists(info, privacy);
+  assert.throws(() => verifyIosPlists(info.replace('</dict>\n</plist>', '<key>NSAppTransportSecurity</key><dict/></dict>\n</plist>'), privacy));
+  assert.throws(() => verifyIosPlists(info.replace('</dict>\n</plist>', '<key>NSCameraUsageDescription</key><string>camera</string></dict>\n</plist>'), privacy));
+  assert.throws(() => verifyIosPlists(info.replace('icebergprobe', 'other'), privacy));
+  assert.throws(() => verifyIosPlists(info, privacy.replace('<false/>', '<true/>')));
+});
 
 const SAMPLE_DIST_INDEX = `<!doctype html>
 <html lang="zh-CN">
