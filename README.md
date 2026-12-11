@@ -115,7 +115,7 @@ open app/ios/App/App.xcworkspace
 
 选择模拟器或配置 Apple 开发团队后运行。`ICEBERG_API_ORIGIN` 编译进应用，是公开配置而非密钥；未设置时使用不可用于生产的示例域名。切勿将服务端 LLM API key 或签名证书打包进应用。
 
-iOS 使用 `capacitor://localhost` 加载本地资源，API 请求经 `IcebergHttp` 的临时 URLSession 发送，不保存 Cookie、不跟随重定向；其他适配层与 Android 共用。`npm run verify:ios` 检查 ATS、权限声明、URL scheme 和追踪配置。`.github/workflows/build-ios.yml` 构建未签名的模拟器应用并运行 WebKit 模拟桥测试；该测试不等同于真实 WKWebView 或设备验证。
+iOS 使用 `capacitor://localhost` 加载本地资源，API 请求经 `IcebergHttp` 的临时 URLSession 发送，不保存 Cookie、不跟随重定向；其他适配层与 Android 共用。`npm run verify:ios` 检查 ATS、权限声明、URL scheme 和追踪配置。`.github/workflows/build-ios.yml` 构建未签名的模拟器应用并运行 WebKit 模拟桥测试；该测试不等同于真实 WKWebView 或设备验证。Actions 产物 `iceberg-ios-home` 是模拟器首页截图，`iceberg-ios-simulator` 中的 zip 包含模拟器 `App.app`，可在 Mac 的 iOS Simulator 安装或手动上传至支持 iOS Simulator 包的预览服务。该包不是 IPA，不能安装到实体 iPhone；交互功能需要配置可访问的 HTTPS API。
 
 **发布前仍需完成**：配置真实 API 域名、Apple 签名与 App Store Connect、正式图标和启动图、隐私政策及隐私申报，验证真机网络/键盘/分享/深链及安全策略，再执行签名归档和 TestFlight 分发。当前仅注册 `icebergprobe://app/...` 自定义协议，不会自动打开 HTTPS 短链；Universal Links 需要确认域名、配置 Associated Domains 与托管 AASA。自定义协议可能被其他应用注册，不应作为可信身份来源。原生工程的最低 iOS 版本为 13.0，正式支持范围需要真机验证。
 

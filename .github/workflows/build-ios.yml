@@ -47,7 +47,20 @@ jobs:
           xcodebuild -version
           xcodebuild -workspace App.xcworkspace -scheme App -configuration Debug \
             -sdk iphonesimulator -destination 'generic/platform=iOS Simulator' \
-            -derivedDataPath "$RUNNER_TEMP/iceberg-ios" CODE_SIGNING_ALLOWED=NO build
+            -derivedDataPath "$RUNNER_TEMP/iceberg-ios" \
+            ARCHS="arm64 x86_64" ONLY_ACTIVE_ARCH=NO CODE_SIGNING_ALLOWED=NO build
+      - name: Package simulator app
+        run: |
+          ditto -c -k --sequesterRsrc --keepParent \
+            "$RUNNER_TEMP/iceberg-ios/Build/Products/Debug-iphonesimulator/App.app" \
+            "$RUNNER_TEMP/iceberg-ios-simulator.zip"
+      - name: Upload simulator app
+        uses: actions/upload-artifact@65c4c4a1ddee5b72f698fdd19549f0f0fb45cf08 # v4.6.0
+        with:
+          name: iceberg-ios-simulator
+          path: ${{ runner.temp }}/iceberg-ios-simulator.zip
+          if-no-files-found: error
+          retention-days: 14
       - name: Launch app in an iPhone simulator
         run: |
           DEVICE=$(xcrun simctl list devices available --json | node -e '
@@ -63,6 +76,15 @@ jobs:
           xcrun simctl bootstatus "$DEVICE" -b
           xcrun simctl install "$DEVICE" "$RUNNER_TEMP/iceberg-ios/Build/Products/Debug-iphonesimulator/App.app"
           xcrun simctl launch "$DEVICE" app.icebergprobe.mobile
+          sleep 10
+          xcrun simctl io "$DEVICE" screenshot "$RUNNER_TEMP/iceberg-ios-home.png"
+      - name: Upload simulator screenshot
+        uses: actions/upload-artifact@65c4c4a1ddee5b72f698fdd19549f0f0fb45cf08 # v4.6.0
+        with:
+          name: iceberg-ios-home
+          path: ${{ runner.temp }}/iceberg-ios-home.png
+          if-no-files-found: error
+          retention-days: 14
       - name: Install WebKit
         run: npx playwright install webkit
       - name: Run simulated iOS bridge tests
