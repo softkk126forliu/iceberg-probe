@@ -83,7 +83,7 @@ export function validatePersonaCard(
     if (jaccardSimilarity(card.surface_A, card.latent_core_B.join('')) >= 0.5) {
       reasons.push('latent_core_B is a restatement of surface_A');
     }
-    const key = `${card.surface_A}${card.latent_core_B.join('')}`;
+    const key = card.latent_core_B.join('');
     const limit = dedup.maxSimilarity ?? 0.6;
     for (const existing of dedup.existingTexts) {
       if (jaccardSimilarity(key, existing) >= limit) {

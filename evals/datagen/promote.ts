@@ -71,6 +71,16 @@ export function promote(opts: PromoteOptions): ReviewRecord[] {
     const record = loadReviewRecord(opts.annotationsDir, id);
     if (record.review?.decision !== 'accept') throw new Error(`${id} has no recorded "accept" review`);
     if (record.verdict === 'discard') throw new Error(`${id} was discarded by the pipeline`);
+    if (record.derived_from) {
+      const parent = record.derived_from;
+      const inBatch = opts.ids.includes(parent);
+      const inFormal = formal.B.some((it) => it.id === parent);
+      const accepted = existsSync(join(opts.annotationsDir, 'candidates', '_review', `${parent}.json`)) &&
+        loadReviewRecord(opts.annotationsDir, parent).review?.decision === 'accept';
+      if (!inFormal && !(inBatch && accepted)) {
+        throw new Error(`${id} is sliced from ${parent}, which must be accepted and promoted first (or in the same batch)`);
+      }
+    }
     const candPath = join(opts.annotationsDir, 'candidates', record.file);
     const item = readArray(candPath).find((it) => it.id === id);
     if (!item) throw new Error(`${id} not found in candidates/${record.file} (already promoted?)`);

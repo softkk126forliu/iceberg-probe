@@ -49,6 +49,8 @@ export function recordDecision(
   if (reviewer.trim() === '') throw new Error('reviewer is required');
   if (decision === 'reject' && reason.trim() === '') throw new Error('a rejection needs a reason');
   const record = loadReviewRecord(annotationsDir, id);
+  if (record.promoted) throw new Error(`${id} is already promoted`);
+  if (record.review) throw new Error(`${id} already has a review decision`);
   if (record.verdict === 'discard') throw new Error(`${id} was discarded by the pipeline and cannot be accepted`);
   record.review = { decision, reviewer, reason, at: now.toISOString() };
   saveReviewRecord(annotationsDir, record);

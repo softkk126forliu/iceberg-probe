@@ -354,6 +354,6 @@ export async function runCSlot(cfg: PipelineConfig, slot: CSlot, ids: IdAllocato
 /** Text used for dedup of an accepted candidate. */
 export function dedupKey(c: CandidateOut): string {
   const it = c.item;
-  if (c.set === 'B') return `${c.record.persona_card?.surface_A ?? ''}${(it.ground_truth.core_B as string[]).join('')}`;
+  if (c.set === 'B') return (it.ground_truth.core_B as string[]).join('');
   return String(it.input);
 }

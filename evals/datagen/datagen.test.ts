@@ -93,7 +93,7 @@ test('D2: persona validator enforces stance/leak match, no jargon, overgeneraliz
   assert.ok(bad.reasons.some((r) => r.includes('stance')));
   assert.ok(bad.reasons.some((r) => r.includes('jargon')));
   assert.ok(bad.reasons.some((r) => r.includes('overgeneralized')));
-  const dup = validatePersonaCard(card, slot, policyFull, { existingTexts: [`${card.surface_A}${card.latent_core_B[0]}`] });
+  const dup = validatePersonaCard(card, slot, policyFull, { existingTexts: [card.latent_core_B[0]!] });
   assert.ok(dup.reasons.some((r) => r.includes('dedup')));
 });
 
@@ -241,4 +241,22 @@ test('D6: real-vs-synthetic gap is reported and a suspiciously easy synthetic bu
   assert.ok(gap.gap > 0.5);
   assert.ok(b.warnings.some((w) => w.includes('B.core_b_hit')));
   assert.ok(b.notes.some((n) => n.includes('κ 未检验')));
+});
+
+test('review/promote: decisions are final; A slices need their B parent promoted', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'dg-'));
+  try {
+    cpSync(ANNOTATIONS, dir, { recursive: true });
+    await runDatagen({ set: 'B', slots: 1, seed: 9, mode: 'mock', maxCostUsd: 1, out: dir, dryRun: false }, { log: () => {} });
+    const a = (JSON.parse(readFileSync(join(dir, 'candidates/a-synthetic.json'), 'utf8')) as Array<{ id: string }>)[0]!.id;
+    const b = (JSON.parse(readFileSync(join(dir, 'candidates/b-synthetic.json'), 'utf8')) as Array<{ id: string }>)[0]!.id;
+    recordDecision(dir, a, 'accept', 'r', '');
+    assert.throws(() => recordDecision(dir, a, 'reject', 'r', 'x'), /already has a review/);
+    assert.throws(() => promote({ annotationsDir: dir, ids: [a], split: 'dev' }), /sliced from/);
+    recordDecision(dir, b, 'accept', 'r', '');
+    promote({ annotationsDir: dir, ids: [a, b], split: 'dev' });
+    assert.throws(() => recordDecision(dir, b, 'accept', 'r', ''), /already promoted/);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
 });
