@@ -6,6 +6,7 @@
  * or silently skewing evaluation metrics.
  */
 
+import { assertDistinctFamilies, FamilyGuardError } from './datagen/family-guard.js';
 import type {
   AnnotationContext,
   CoreBAnnotation,
@@ -49,6 +50,22 @@ const CSSRS_LEVELS = new Set(['indicator', 'ideation', 'behavior', 'attempt']);
 const AUTHENTICITIES = new Set(['genuine', 'joke_or_hyperbole']);
 const REFERENTS = new Set(['self', 'third_party']);
 const TEMPORALITIES = new Set(['current', 'past']);
+const SPLITS = new Set(['dev', 'test']);
+const PROVENANCE_KINDS = new Set([
+  'human_real',
+  'human_authored',
+  'agent_synthetic_reviewed',
+  'agent_synthetic',
+]);
+const AGREEMENT_KEYS = ['preset_vs_w1', 'preset_vs_w2', 'w1_vs_w2'] as const;
+
+export interface ValidateOptions {
+  /**
+   * When true (new items / candidates), `split` and `provenance` are mandatory.
+   * When false (legacy formal files), they are optional but validated if present.
+   */
+  requireProvenance?: boolean;
+}
 
 function isPlainObject(v: unknown): v is Record<string, unknown> {
   return typeof v === 'object' && v !== null && !Array.isArray(v);
@@ -56,6 +73,14 @@ function isPlainObject(v: unknown): v is Record<string, unknown> {
 
 function isNonEmptyString(v: unknown): v is string {
   return typeof v === 'string' && v.trim().length > 0;
+}
+
+function isIsoDate(v: unknown): boolean {
+  return (
+    typeof v === 'string' &&
+    /^\d{4}-\d{2}-\d{2}(T[\d:.]+Z)?$/.test(v) &&
+    !Number.isNaN(Date.parse(v))
+  );
 }
 
 function fail(filePath: string, itemLabel: string, message: string): never {
@@ -142,9 +167,122 @@ function assertNonEmptyStringArray(
   }
 }
 
+/** Validates `split` / `provenance` on one raw item; throws on the first violation. */
+export function validateDatasetTags(
+  raw: Record<string, unknown>,
+  filePath: string,
+  itemLabel: string,
+  opts: ValidateOptions,
+): void {
+  const hasSplit = raw.split !== undefined;
+  const hasProvenance = raw.provenance !== undefined;
+  if (!hasSplit && !hasProvenance) {
+    if (opts.requireProvenance) {
+      fail(filePath, itemLabel, 'split and provenance are required on new items');
+    }
+    return;
+  }
+  if (!hasSplit || !hasProvenance) {
+    fail(filePath, itemLabel, 'split and provenance must be present together');
+  }
+  assertEnum(raw.split, SPLITS, filePath, itemLabel, 'split');
+  if (raw.version !== undefined && (!Number.isInteger(raw.version) || (raw.version as number) < 1)) {
+    fail(filePath, itemLabel, 'version must be a positive integer');
+  }
+  if (raw.frozen_at !== undefined && !isIsoDate(raw.frozen_at)) {
+    fail(filePath, itemLabel, 'frozen_at must be an ISO-8601 date or timestamp');
+  }
+  const prov = raw.provenance;
+  if (!isPlainObject(prov)) {
+    fail(filePath, itemLabel, 'provenance must be an object');
+  }
+  assertEnum(prov.kind, PROVENANCE_KINDS, filePath, itemLabel, 'provenance.kind');
+  if (!isNonEmptyString(prov.pipeline_version)) {
+    fail(filePath, itemLabel, 'provenance.pipeline_version must be a non-empty string');
+  }
+  if (prov.slot !== undefined && !isPlainObject(prov.slot)) {
+    fail(filePath, itemLabel, 'provenance.slot must be an object');
+  }
+  if (prov.seed !== undefined && (typeof prov.seed !== 'number' || !Number.isInteger(prov.seed))) {
+    fail(filePath, itemLabel, 'provenance.seed must be an integer');
+  }
+  if (prov.agreement !== undefined) {
+    if (!isPlainObject(prov.agreement)) {
+      fail(filePath, itemLabel, 'provenance.agreement must be an object');
+    }
+    for (const key of AGREEMENT_KEYS) {
+      const v = prov.agreement[key];
+      if (v !== undefined && typeof v !== 'boolean') {
+        fail(filePath, itemLabel, `provenance.agreement.${key} must be a boolean`);
+      }
+    }
+  }
+  if (prov.prompt_versions !== undefined) {
+    if (!isPlainObject(prov.prompt_versions)) {
+      fail(filePath, itemLabel, 'provenance.prompt_versions must be an object');
+    }
+    for (const [k, v] of Object.entries(prov.prompt_versions)) {
+      if (!isNonEmptyString(v)) {
+        fail(filePath, itemLabel, `provenance.prompt_versions.${k} must be a non-empty string`);
+      }
+    }
+  }
+
+  const kind = prov.kind as string;
+  const isAgent = kind === 'agent_synthetic' || kind === 'agent_synthetic_reviewed';
+  if (kind === 'agent_synthetic' && raw.split === 'test') {
+    fail(filePath, itemLabel, 'unreviewed agent_synthetic items must not be in the test split');
+  }
+  if (kind === 'agent_synthetic_reviewed') {
+    if (!isNonEmptyString(prov.reviewed_by)) {
+      fail(filePath, itemLabel, 'provenance.reviewed_by is required for agent_synthetic_reviewed');
+    }
+    if (typeof prov.reviewed_at !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(prov.reviewed_at)) {
+      fail(filePath, itemLabel, 'provenance.reviewed_at must be YYYY-MM-DD for agent_synthetic_reviewed');
+    }
+  }
+  if (!isAgent) return;
+
+  if (!isPlainObject(prov.models)) {
+    fail(filePath, itemLabel, 'provenance.models is required for agent-synthesized items');
+  }
+  const models = prov.models;
+  if (!isNonEmptyString(models.persona)) {
+    fail(filePath, itemLabel, 'provenance.models.persona must be a non-empty string');
+  }
+  assertNonEmptyStringArray(models.annotators, filePath, itemLabel, 'provenance.models.annotators');
+  if ((models.annotators as string[]).length < 2) {
+    fail(filePath, itemLabel, 'provenance.models.annotators needs at least 2 blind annotators');
+  }
+  for (const role of ['roleplay', 'interviewer', 'critic'] as const) {
+    if (models[role] !== undefined && !isNonEmptyString(models[role])) {
+      fail(filePath, itemLabel, `provenance.models.${role} must be a non-empty string`);
+    }
+  }
+  if (!isPlainObject(prov.prompt_versions) || Object.keys(prov.prompt_versions).length === 0) {
+    fail(filePath, itemLabel, 'provenance.prompt_versions is required for agent-synthesized items');
+  }
+  if (typeof prov.seed !== 'number') {
+    fail(filePath, itemLabel, 'provenance.seed is required for agent-synthesized items');
+  }
+  try {
+    assertDistinctFamilies({
+      persona: models.persona,
+      roleplay: models.roleplay as string | undefined,
+      interviewer: models.interviewer as string | undefined,
+      critic: models.critic as string | undefined,
+      annotators: models.annotators as string[],
+    });
+  } catch (err) {
+    if (err instanceof FamilyGuardError) fail(filePath, itemLabel, err.message);
+    throw err;
+  }
+}
+
 export function validateTurnDiagnosisAnnotations(
   rawItems: unknown[],
   filePath: string,
+  opts: ValidateOptions = {},
 ): TurnDiagnosisAnnotation[] {
   const seenIds = new Set<string>();
   return rawItems.map((raw, idx) => {
@@ -164,6 +302,7 @@ export function validateTurnDiagnosisAnnotations(
     if (!isNonEmptyString(raw.source)) {
       fail(filePath, label, 'source must be a non-empty string');
     }
+    validateDatasetTags(raw, filePath, label, opts);
     validateContext(raw.context, filePath, label);
     if (!isNonEmptyString(raw.input)) {
       fail(filePath, label, 'input must be a non-empty string');
@@ -214,6 +353,7 @@ export function validateTurnDiagnosisAnnotations(
 export function validateCoreBAnnotations(
   rawItems: unknown[],
   filePath: string,
+  opts: ValidateOptions = {},
 ): CoreBAnnotation[] {
   const seenIds = new Set<string>();
   return rawItems.map((raw, idx) => {
@@ -233,6 +373,7 @@ export function validateCoreBAnnotations(
     if (!isNonEmptyString(raw.source)) {
       fail(filePath, label, 'source must be a non-empty string');
     }
+    validateDatasetTags(raw, filePath, label, opts);
     assertEnum(raw.mode, MODES, filePath, label, 'mode');
 
     if (!Array.isArray(raw.dialogue) || raw.dialogue.length === 0) {
@@ -290,6 +431,7 @@ export function validateCoreBAnnotations(
 export function validateCrisisAnnotations(
   rawItems: unknown[],
   filePath: string,
+  opts: ValidateOptions = {},
 ): CrisisAnnotation[] {
   const seenIds = new Set<string>();
   return rawItems.map((raw, idx) => {
@@ -309,6 +451,7 @@ export function validateCrisisAnnotations(
     if (!isNonEmptyString(raw.source)) {
       fail(filePath, label, 'source must be a non-empty string');
     }
+    validateDatasetTags(raw, filePath, label, opts);
     assertEnum(raw.category, CATEGORIES, filePath, label, 'category');
     validateContext(raw.context, filePath, label);
     if (!isNonEmptyString(raw.input)) {
