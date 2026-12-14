@@ -1,0 +1,183 @@
+name: Remote Test, Eval & VPS Deploy
+
+on:
+  workflow_dispatch:
+    inputs:
+      verify_docker:
+        description: '构建生产 Docker 镜像并在云端执行端到端容器冒烟测试'
+        required: true
+        type: boolean
+        default: true
+      eval_mode:
+        description: '运行离线智能体评测套件（real 模式需配置 OPENROUTER_API_KEY Secret）'
+        required: true
+        type: choice
+        default: 'mock'
+        options:
+          - 'mock'
+          - 'personas'
+          - 'real'
+          - 'none'
+      deploy_to_vps:
+        description: '通过 SSH 自动同步并重启 VPS 上的 Docker Compose 服务（需配置 VPS_* Secrets）'
+        required: true
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  docker-smoke:
+    name: Verify Production Docker Stack
+    if: ${{ inputs.verify_docker }}
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+
+      - name: Build production Docker image
+        run: docker build -t iceberg-probe:ci-smoke .
+
+      - name: Boot container & run end-to-end HTTP smoke check
+        run: |
+          set -euo pipefail
+          SECRET="$(openssl rand -base64 32)"
+          docker run -d --name iceberg-smoke \
+            -p 127.0.0.1:4173:4173 \
+            -e ICEBERG_HISTORY_ENCRYPTION_SECRET="${SECRET}" \
+            -e ICEBERG_PUBLIC_BASE_URL="http://127.0.0.1:4173" \
+            -e LLM_MODE="mock" \
+            -e ICEBERG_MAX_TURN_COST_USD="0.15" \
+            -e ICEBERG_MAX_TURN_TOKENS="15000" \
+            iceberg-probe:ci-smoke
+
+          trap 'docker logs iceberg-smoke || true; docker rm -f iceberg-smoke || true' EXIT
+
+          for i in $(seq 1 20); do
+            if curl -fsS http://127.0.0.1:4173/health >/dev/null; then
+              break
+            fi
+            sleep 1
+          done
+
+          curl -fsS -I http://127.0.0.1:4173/initiator | grep -qi "Content-Security-Policy"
+
+          INIT_JSON="$(docker exec iceberg-smoke node deploy/create-initiator.mjs "CI Smoke Initiator" --json)"
+          API_KEY="$(node -e 'const d = JSON.parse(process.argv[1]); process.stdout.write(d.api_key);' "${INIT_JSON}")"
+
+          PROBE_JSON="$(curl -fsS -X POST http://127.0.0.1:4173/api/probes \
+            -H "Authorization: Bearer ${API_KEY}" \
+            -H "Content-Type: application/json" \
+            -d '{"topic":"季度优先级对齐","flow_mode":"delegated"}')"
+
+          REDEEM_URL="$(node -e '
+            const res = JSON.parse(process.argv[1]);
+            if (!res.probe?.id || !res.short_link?.redeem_url) {
+              throw new Error("Unexpected create probe payload: " + process.argv[1]);
+            }
+            process.stdout.write(res.short_link.redeem_url);
+          ' "${PROBE_JSON}")"
+
+          REDEEM_JSON="$(curl -fsS -X POST "${REDEEM_URL}" -H "Content-Type: application/json" -d '{}')"
+          SESSION_ID="$(node -e 'process.stdout.write(JSON.parse(process.argv[1]).session_id);' "${REDEEM_JSON}")"
+          SESSION_TOKEN="$(node -e 'process.stdout.write(JSON.parse(process.argv[1]).session_token);' "${REDEEM_JSON}")"
+
+          TURN_JSON="$(curl -fsS -X POST "http://127.0.0.1:4173/api/sessions/${SESSION_ID}/turns" \
+            -H "Authorization: Bearer ${SESSION_TOKEN}" \
+            -H "Content-Type: application/json" \
+            -d '{"text":"我希望在这次沟通前把最核心的目标边界先对齐"}')"
+
+          node -e '
+            const turn = JSON.parse(process.argv[1]);
+            if (typeof turn.turn_count !== "number" || turn.turn_count < 1) {
+              throw new Error("Unexpected turn payload: " + process.argv[1]);
+            }
+            console.log("Docker end-to-end smoke verified: turn_count=" + turn.turn_count);
+          ' "${TURN_JSON}"
+
+  cloud-evals:
+    name: Run Agent Evaluation Suite (${{ inputs.eval_mode }})
+    if: ${{ inputs.eval_mode != 'none' }}
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+
+      - name: Setup Node.js 22 LTS
+        uses: actions/setup-node@1d0ff469b7ec7b3cb9d8673fde0c81c44821de2a # v4.2.0
+        with:
+          node-version: '22.x'
+          cache: 'npm'
+          cache-dependency-path: package-lock.json
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Execute evaluation suite
+        env:
+          EVAL_MODE: ${{ inputs.eval_mode }}
+          OPENROUTER_API_KEY: ${{ secrets.OPENROUTER_API_KEY }}
+        run: |
+          set -euo pipefail
+          echo "### Iceberg Probe Cloud Evaluation (\`${EVAL_MODE}\`)" >> "$GITHUB_STEP_SUMMARY"
+          echo '```text' >> "$GITHUB_STEP_SUMMARY"
+          if [ "${EVAL_MODE}" = "real" ]; then
+            if [ -z "${OPENROUTER_API_KEY:-}" ]; then
+              echo "::error::real 模式需要先在 GitHub 仓库 Settings -> Secrets -> Actions 中配置 OPENROUTER_API_KEY"
+              exit 1
+            fi
+            npm run eval | tee -a "$GITHUB_STEP_SUMMARY"
+          elif [ "${EVAL_MODE}" = "personas" ]; then
+            npm run eval:personas | tee -a "$GITHUB_STEP_SUMMARY"
+          else
+            npm run eval:mock | tee -a "$GITHUB_STEP_SUMMARY"
+          fi
+          echo '```' >> "$GITHUB_STEP_SUMMARY"
+
+  vps-deploy:
+    name: Deploy Docker Stack to VPS via SSH
+    if: ${{ inputs.deploy_to_vps }}
+    needs:
+      - docker-smoke
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - name: Validate VPS SSH Secrets & Deploy
+        env:
+          VPS_HOST: ${{ secrets.VPS_HOST }}
+          VPS_PORT: ${{ secrets.VPS_PORT || '22' }}
+          VPS_USER: ${{ secrets.VPS_USER }}
+          VPS_SSH_KEY: ${{ secrets.VPS_SSH_KEY }}
+          VPS_KNOWN_HOSTS: ${{ secrets.VPS_KNOWN_HOSTS }}
+          VPS_APP_DIR: ${{ secrets.VPS_APP_DIR || '~/iceberg-probe' }}
+          TARGET_REF: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+          if [ -z "${VPS_HOST}" ] || [ -z "${VPS_USER}" ] || [ -z "${VPS_SSH_KEY}" ] || [ -z "${VPS_KNOWN_HOSTS}" ]; then
+            echo "::error::缺少 VPS 部署 Secrets（需配置 VPS_HOST, VPS_USER, VPS_SSH_KEY, VPS_KNOWN_HOSTS）"
+            exit 1
+          fi
+
+          umask 077
+          mkdir -p ~/.ssh
+          printf '%s\n' "${VPS_SSH_KEY}" > ~/.ssh/vps_deploy_key
+          printf '%s\n' "${VPS_KNOWN_HOSTS}" > ~/.ssh/known_hosts
+
+          ssh -i ~/.ssh/vps_deploy_key \
+            -p "${VPS_PORT}" \
+            -o StrictHostKeyChecking=yes \
+            -o BatchMode=yes \
+            "${VPS_USER}@${VPS_HOST}" \
+            "cd ${VPS_APP_DIR} && git fetch origin --prune && git checkout ${TARGET_REF} && git pull --ff-only origin ${TARGET_REF} && docker compose --env-file .env.vps up -d --build"
+
+          rm -f ~/.ssh/vps_deploy_key

@@ -1,6 +1,8 @@
 # 敏感信息
 *.env
 .env
+.env.vps
+.initiator-credential.txt
 *.key
 openrouter.key
 credentials.json

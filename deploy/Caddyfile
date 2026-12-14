@@ -1,0 +1,18 @@
+# ==============================================================================
+# Iceberg Probe — Caddy Automatic HTTPS Reverse Proxy
+#
+# - When CADDY_SITE_ADDRESS is a domain (e.g. `probe.example.com`), Caddy
+#   automatically obtains and renews Let's Encrypt TLS certificates on 80/443.
+# - When CADDY_SITE_ADDRESS is `:80` (raw VPS IP testing without a domain),
+#   Caddy serves plain HTTP directly without attempting ACME TLS issuance.
+# ==============================================================================
+
+{$CADDY_SITE_ADDRESS::80} {
+	encode zstd gzip
+
+	reverse_proxy iceberg:4173 {
+		health_uri /health
+		health_interval 30s
+		health_timeout 5s
+	}
+}
