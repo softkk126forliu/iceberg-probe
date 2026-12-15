@@ -1,0 +1,40 @@
+services:
+  iceberg:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: iceberg-probe-app
+    restart: unless-stopped
+    env_file:
+      - .env.vps
+    environment:
+      HOST: 0.0.0.0
+      PORT: 4173
+      ICEBERG_DB_PATH: /data/iceberg.sqlite
+    volumes:
+      - iceberg_data:/data
+    expose:
+      - "4173"
+
+  caddy:
+    image: caddy:2.9-alpine
+    container_name: iceberg-probe-caddy
+    restart: unless-stopped
+    depends_on:
+      iceberg:
+        condition: service_healthy
+    env_file:
+      - .env.vps
+    ports:
+      - "${HTTP_PORT:-80}:80"
+      - "${HTTPS_PORT:-443}:443"
+      - "${HTTPS_PORT:-443}:443/udp"
+    volumes:
+      - ./deploy/Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+      - caddy_config:/config
+
+volumes:
+  iceberg_data:
+  caddy_data:
+  caddy_config:
