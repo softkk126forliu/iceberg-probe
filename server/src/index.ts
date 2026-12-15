@@ -12,10 +12,12 @@ import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
   OpenRouterProvider,
+  UnknownModelPricingError,
   type CrisisClassifierMode,
   type LLMProvider,
 } from '@iceberg/agent-core';
 import { SessionApprovalService } from './approval.js';
+import { createServerMockProvider } from './mock-provider.js';
 import {
   InvalidEncryptionConfigError,
   resolveHistoryEncryptionKey,
@@ -42,6 +44,7 @@ export * from './quota.js';
 export * from './session.js';
 export * from './delivery.js';
 export * from './approval.js';
+export * from './mock-provider.js';
 export * from './routes.js';
 
 export interface CreateServerOptions {
@@ -180,10 +183,11 @@ async function main(): Promise<void> {
   const host = process.env.HOST?.trim() || '127.0.0.1';
   const { dbPath, isDefaultPath } = resolveCliDbPath(process.env.ICEBERG_DB_PATH);
   const publicBaseUrl = process.env.ICEBERG_PUBLIC_BASE_URL?.trim();
+  const rawLlmMode = process.env.LLM_MODE?.trim().toLowerCase() ?? '';
   const apiKey = process.env.OPENROUTER_API_KEY?.trim();
-  const provider: LLMProvider | undefined = apiKey
-    ? new OpenRouterProvider({ api_key: apiKey })
-    : undefined;
+  let provider: LLMProvider | undefined;
+  let llmModeLabel = 'unconfigured';
+
   const globalDailyCapRaw = process.env.ICEBERG_GLOBAL_DAILY_COST_CAP_USD?.trim();
   const globalDailyCap = globalDailyCapRaw ? Number(globalDailyCapRaw) : undefined;
   if (globalDailyCap !== undefined && (!Number.isFinite(globalDailyCap) || globalDailyCap <= 0)) {
@@ -192,6 +196,28 @@ async function main(): Promise<void> {
   }
 
   try {
+    if (rawLlmMode === 'mock') {
+      provider = createServerMockProvider();
+      llmModeLabel = 'mock';
+    } else if (rawLlmMode === 'openrouter' || (rawLlmMode === '' && apiKey)) {
+      if (!apiKey) {
+        console.error(
+          '[INVALID CONFIG] LLM_MODE=openrouter requires OPENROUTER_API_KEY to be set',
+        );
+        process.exit(SERVER_EXIT_CODES.INVALID_CONFIG);
+      }
+      provider = new OpenRouterProvider({
+        api_key: apiKey,
+        strict_pricing: true,
+      });
+      llmModeLabel = 'openrouter';
+    } else if (rawLlmMode !== '') {
+      console.error(
+        `[INVALID CONFIG] Unsupported LLM_MODE "${rawLlmMode}" (expected "mock" or "openrouter")`,
+      );
+      process.exit(SERVER_EXIT_CODES.INVALID_CONFIG);
+    }
+
     // Validate history encryption secret BEFORE creating directories or opening persistent SQLite (#6).
     resolveHistoryEncryptionKey({
       dbPath,
@@ -247,7 +273,7 @@ async function main(): Promise<void> {
     });
     const bound = await server.listen(port, host);
     console.log(
-      `[iceberg-server] Step 3b listening on ${bound.baseUrl} (db=${dbPath}, schema=v${server.db.schemaVersion()}, llm=${provider ? 'openrouter' : 'unconfigured'})`,
+      `[iceberg-server] Step 3b listening on ${bound.baseUrl} (db=${dbPath}, schema=v${server.db.schemaVersion()}, llm=${llmModeLabel})`,
     );
 
     const shutdown = () => {
@@ -256,7 +282,11 @@ async function main(): Promise<void> {
     process.once('SIGINT', shutdown);
     process.once('SIGTERM', shutdown);
   } catch (err) {
-    if (err instanceof InvalidEncryptionConfigError || err instanceof InvalidQuotaConfigError) {
+    if (
+      err instanceof InvalidEncryptionConfigError ||
+      err instanceof InvalidQuotaConfigError ||
+      err instanceof UnknownModelPricingError
+    ) {
       console.error(`[INVALID CONFIG] ${err.message}`);
       process.exit(SERVER_EXIT_CODES.INVALID_CONFIG);
     }
