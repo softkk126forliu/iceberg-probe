@@ -19,7 +19,7 @@ on:
           - 'real'
           - 'none'
       deploy_to_vps:
-        description: '通过 SSH 自动同步并重启 VPS 上的 Docker Compose 服务（需配置 VPS_* Secrets）'
+        description: '通过 SSH 自动同步并重启 VPS 上的 Docker Compose 服务（强制先过冒烟，需配置 VPS_* Secrets）'
         required: true
         type: boolean
         default: false
@@ -34,7 +34,7 @@ concurrency:
 jobs:
   docker-smoke:
     name: Verify Production Docker Stack
-    if: ${{ inputs.verify_docker }}
+    if: ${{ inputs.verify_docker || inputs.deploy_to_vps }}
     runs-on: ubuntu-latest
     permissions:
       contents: read
