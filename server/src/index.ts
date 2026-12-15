@@ -39,10 +39,13 @@ export * from './types.js';
 export * from './crypto.js';
 export * from './db.js';
 export * from './quota.js';
+export * from './rate-limit.js';
 export * from './session.js';
 export * from './delivery.js';
 export * from './approval.js';
 export * from './routes.js';
+
+export const DEFAULT_RETENTION_SWEEP_INTERVAL_MS = 10 * 60 * 1000;
 
 export interface CreateServerOptions {
   dbPath?: string;
@@ -53,6 +56,12 @@ export interface CreateServerOptions {
   historyEncryptionSecret?: string;
   crisisClassifierMode?: CrisisClassifierMode;
   deliveryRetentionDays?: number;
+  /** Periodic retention sweep interval in ms (default 10m; set 0 to disable periodic timer). */
+  retentionSweepIntervalMs?: number;
+  /** Trust X-Forwarded-For header only when behind a trusted reverse proxy (default false / env ICEBERG_TRUST_PROXY=true). */
+  trustProxy?: boolean;
+  /** Disable rate limiting only when explicitly requested in high-volume unit tests. */
+  disableRateLimit?: boolean;
 }
 
 export interface IcebergServerHandle {
@@ -60,6 +69,7 @@ export interface IcebergServerHandle {
   dialogueService: SessionDialogueService;
   approvalService: SessionApprovalService;
   httpServer: Server;
+  runRetentionSweep: (nowOverride?: string) => ReturnType<ServerDatabase['runRetentionSweep']>;
   listen: (port?: number, host?: string) => Promise<{ host: string; port: number; baseUrl: string }>;
   close: () => Promise<void>;
 }
@@ -106,23 +116,76 @@ export function createIcebergServer(options: CreateServerOptions = {}): IcebergS
   });
 
   let dynamicBaseUrl = options.publicBaseUrl ?? 'http://127.0.0.1:8787';
+  const trustProxy =
+    options.trustProxy ?? process.env.ICEBERG_TRUST_PROXY?.trim().toLowerCase() === 'true';
   const handler = createRequestHandler(db, {
     get publicBaseUrl() {
       return dynamicBaseUrl;
     },
     dialogueService,
     approvalService,
+    trustProxy,
+    disableRateLimit: options.disableRateLimit,
   });
 
   const httpServer = createServer((req, res) => {
     void handler(req, res);
   });
 
+  const envSweepRaw = process.env.ICEBERG_RETENTION_SWEEP_INTERVAL_MS?.trim();
+  const envSweepMs =
+    envSweepRaw !== undefined && envSweepRaw !== '' ? Number.parseInt(envSweepRaw, 10) : undefined;
+  const sweepIntervalMs =
+    options.retentionSweepIntervalMs ??
+    (envSweepMs !== undefined && Number.isFinite(envSweepMs) && envSweepMs >= 0
+      ? envSweepMs
+      : DEFAULT_RETENTION_SWEEP_INTERVAL_MS);
+
+  const executeSweep = (nowOverride?: string) => {
+    const summary = db.runRetentionSweep(nowOverride);
+    const totalPurged =
+      summary.purged_histories +
+      summary.purged_deliveries +
+      summary.purged_sessions +
+      summary.purged_probes;
+    if (totalPurged > 0) {
+      console.log(
+        `[iceberg-retention] swept histories=${summary.purged_histories} deliveries=${summary.purged_deliveries} sessions=${summary.purged_sessions} probes=${summary.purged_probes}`,
+      );
+    }
+    return summary;
+  };
+
+  // Run an initial retention sweep immediately on startup so expired data is cleaned promptly.
+  executeSweep();
+
+  let sweepTimer: ReturnType<typeof setInterval> | null = null;
+  if (sweepIntervalMs > 0) {
+    sweepTimer = setInterval(() => {
+      try {
+        executeSweep();
+      } catch (err) {
+        console.error(
+          `[iceberg-retention] periodic sweep failed: ${err instanceof Error ? err.message : String(err)}`,
+        );
+      }
+    }, sweepIntervalMs);
+    sweepTimer.unref();
+  }
+
+  const stopSweepTimer = () => {
+    if (sweepTimer !== null) {
+      clearInterval(sweepTimer);
+      sweepTimer = null;
+    }
+  };
+
   return {
     db,
     dialogueService,
     approvalService,
     httpServer,
+    runRetentionSweep: executeSweep,
     listen(port = 8787, host = '127.0.0.1') {
       return new Promise((resolveListen, rejectListen) => {
         httpServer.once('error', rejectListen);
@@ -138,6 +201,7 @@ export function createIcebergServer(options: CreateServerOptions = {}): IcebergS
       });
     },
     close() {
+      stopSweepTimer();
       return new Promise((resolveClose, rejectClose) => {
         if (!httpServer.listening) {
           db.close();

@@ -1662,6 +1662,8 @@ export interface LoadedSessionContext {
   workplace_delegated: boolean;
   probe_status: string;
   probe_expires_at: string;
+  probe_created_at: string;
+  probe_purge_after: string;
   max_turns: number;
   max_tokens: number;
   phase: 'exploring' | 'converging' | 'completed' | 'crisis_halted';
@@ -2373,6 +2375,7 @@ export class ServerDatabase {
                 s.updated_at AS session_updated_at,
                 p.topic, p.opening_prompt, p.flow_mode, p.workplace_delegated,
                 p.status AS probe_status, p.max_turns, p.max_tokens, p.expires_at AS probe_expires_at,
+                p.created_at AS probe_created_at, p.purge_after AS probe_purge_after,
                 r.reflection_count, r.question_count, r.consecutive_questions, r.consecutive_de_armor,
                 r.de_armor_latched, r.rolling_window_json, r.escape_requested, r.derived_depth,
                 r.core_b_stable_turns, r.graph_version, r.last_diagnosis_json,
@@ -2424,6 +2427,8 @@ export class ServerDatabase {
         workplace_delegated: Number(row.workplace_delegated) === 1,
         probe_status: String(row.probe_status),
         probe_expires_at: String(row.probe_expires_at),
+        probe_created_at: String(row.probe_created_at),
+        probe_purge_after: String(row.probe_purge_after),
         max_turns: Number(row.max_turns),
         max_tokens: Number(row.max_tokens),
         phase: row.phase as LoadedSessionContext['phase'],
@@ -3691,5 +3696,78 @@ export class ServerDatabase {
       }
       throw err;
     }
+  }
+
+  /**
+   * Physically delete expired sessions and probes past `purge_after` (PR-C #2).
+   * Cascades child session tables (nodes, runtime_states, leases, deliveries, usage_logs)
+   * and removes short_links for expired probes; NEVER touches append-only `audit_logs`.
+   */
+  purgeExpiredRecords(nowOverride?: string): { purged_sessions: number; purged_probes: number } {
+    const now = nowOverride ?? this.nowIso();
+    this.db.exec('BEGIN IMMEDIATE');
+    try {
+      const delSessions = this.db
+        .prepare('DELETE FROM sessions WHERE purge_after <= ?')
+        .run(now);
+
+      const expiredProbes = this.db
+        .prepare(
+          `SELECT p.id, p.initiator_id
+             FROM probes p
+            WHERE p.purge_after <= ?
+              AND NOT EXISTS (
+                SELECT 1 FROM sessions s
+                 WHERE s.probe_id = p.id AND s.initiator_id = p.initiator_id
+              )`,
+        )
+        .all(now) as Array<{ id: string; initiator_id: string }>;
+
+      for (const probe of expiredProbes) {
+        this.db
+          .prepare('DELETE FROM short_links WHERE probe_id = ? AND initiator_id = ?')
+          .run(probe.id, probe.initiator_id);
+        this.db
+          .prepare('DELETE FROM probes WHERE id = ? AND initiator_id = ?')
+          .run(probe.id, probe.initiator_id);
+      }
+
+      this.db.exec('COMMIT');
+      return {
+        purged_sessions: Number(delSessions.changes),
+        purged_probes: expiredProbes.length,
+      };
+    } catch (err) {
+      try {
+        this.db.exec('ROLLBACK');
+      } catch {
+        // ignore
+      }
+      throw err;
+    }
+  }
+
+  /**
+   * Run a complete retention sweep across raw dialogue histories, approved deliveries,
+   * and expired sessions/probes (PR-C #2).
+   */
+  runRetentionSweep(nowOverride?: string): {
+    ran_at: string;
+    purged_histories: number;
+    purged_deliveries: number;
+    purged_sessions: number;
+    purged_probes: number;
+  } {
+    const now = nowOverride ?? this.nowIso();
+    const purged_histories = this.purgeExpiredDialogueHistory(now);
+    const purged_deliveries = this.purgeExpiredApprovedDeliveries(now);
+    const { purged_sessions, purged_probes } = this.purgeExpiredRecords(now);
+    return {
+      ran_at: now,
+      purged_histories,
+      purged_deliveries,
+      purged_sessions,
+      purged_probes,
+    };
   }
 }

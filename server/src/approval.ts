@@ -266,10 +266,23 @@ export class SessionApprovalService {
     this.nowIso = options.nowIso ?? (() => new Date().toISOString());
   }
 
-  private buildComplianceNotice(): ComplianceNotice {
+  private resolveEffectiveDeliveryRetentionDays(ctx: {
+    probe_created_at: string;
+    probe_purge_after: string;
+  }): number {
+    const createdMs = Date.parse(ctx.probe_created_at);
+    const purgeMs = Date.parse(ctx.probe_purge_after);
+    if (!Number.isFinite(createdMs) || !Number.isFinite(purgeMs) || purgeMs <= createdMs) {
+      return this.deliveryRetentionDays;
+    }
+    const probeDays = Math.max(1, Math.round((purgeMs - createdMs) / 86_400_000));
+    return Math.min(this.deliveryRetentionDays, probeDays);
+  }
+
+  private buildComplianceNotice(effectiveDeliveryRetentionDays = this.deliveryRetentionDays): ComplianceNotice {
     return {
       history_retention_hours: this.historyRetentionHours,
-      delivery_retention_days: this.deliveryRetentionDays,
+      delivery_retention_days: effectiveDeliveryRetentionDays,
       raw_dialogue_shared: false,
       consent_model: 'explicit_per_node_opt_in_with_withdrawal',
       cross_border_note:
@@ -345,7 +358,9 @@ export class SessionApprovalService {
         workplace_delegated: ctx.workplace_delegated,
         workplace_notice: ctx.workplace_delegated ? WORKPLACE_EXTENDED_NOTICE : null,
         workplace_double_confirm_required: ctx.workplace_delegated,
-        compliance_notice: this.buildComplianceNotice(),
+        compliance_notice: this.buildComplianceNotice(
+          this.resolveEffectiveDeliveryRetentionDays(ctx),
+        ),
         nodes,
         approved_brief:
           ctx.approval_status === 'approved'
@@ -673,6 +688,8 @@ export class SessionApprovalService {
         };
       }
 
+      const effectiveDeliveryDays = this.resolveEffectiveDeliveryRetentionDays(ctx);
+
       // Atomic commit of all node decisions, R16 edit revisions, approved_brief_json & delivery record!
       const committed = this.db.commitAtomicApproval({
         session_id: ctx.session_id,
@@ -683,7 +700,7 @@ export class SessionApprovalService {
         approved_brief_json: JSON.stringify(compiled.brief),
         consent_version: CONSENT_VERSION,
         workplace_double_confirmed: ctx.workplace_delegated && input.workplace_double_confirm === true,
-        delivery_retention_days: this.deliveryRetentionDays,
+        delivery_retention_days: effectiveDeliveryDays,
       });
 
       if (!committed.committed) {
