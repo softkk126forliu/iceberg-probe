@@ -143,9 +143,9 @@ test('PR-B #3: createServerMockProvider completes full probe -> redeem -> turn f
       body: JSON.stringify({ text: '我想先把这一季度的核心优先级对齐清楚' }),
     });
     assert.equal(turnRes.status, 200);
-    const turnBody = (await turnRes.json()) as { turn_count: number; reply: { reflection: string } };
-    assert.equal(turnBody.turn_count, 1);
-    assert.ok(turnBody.reply.reflection.length > 0);
+    const turnBody = (await turnRes.json()) as { turn_number: number; reply_text: string };
+    assert.equal(turnBody.turn_number, 1);
+    assert.ok(turnBody.reply_text.length > 0);
   } finally {
     await srv.close();
   }
