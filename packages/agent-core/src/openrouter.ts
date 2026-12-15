@@ -18,6 +18,11 @@ import {
   safeParseJson,
 } from './types.js';
 
+export interface ModelPricingRate {
+  input: number;
+  output: number;
+}
+
 export interface OpenRouterConfig {
   api_key?: string;
   base_url?: string;
@@ -25,18 +30,36 @@ export interface OpenRouterConfig {
   deep_guide_model?: string;
   default_timeout_ms?: number;
   max_rate_limit_retries?: number;
+  /** When true, reject any fast/deep model missing from MODEL_COST_PER_1M / extra_pricing at construction time. */
+  strict_pricing?: boolean;
+  /** Optional operator-supplied USD per 1M token rates for additional models. */
+  extra_pricing?: Record<string, ModelPricingRate>;
   fetch_impl?: typeof fetch;
+}
+
+export class UnknownModelPricingError extends Error {
+  constructor(
+    public readonly model: string,
+    message?: string,
+  ) {
+    super(
+      message ??
+        `Model "${model}" is not registered in MODEL_COST_PER_1M or ICEBERG_MODEL_PRICING_JSON. ` +
+          `Refusing to run in strict pricing mode because unpriced models would bypass daily USD cost caps.`,
+    );
+    this.name = 'UnknownModelPricingError';
+  }
 }
 
 const DEFAULT_BASE_URL = 'https://openrouter.ai/api/v1';
 export const DEFAULT_FAST_MODEL = 'deepseek/deepseek-v3.2';
-export const DEFAULT_DEEP_MODEL = 'anthropic/claude-sonnet-4';
+export const DEFAULT_DEEP_MODEL = 'deepseek/deepseek-v3.2';
 
 /**
  * Published OpenRouter USD cost per 1M tokens for budgeting visibility (R9, K-4, K-6).
- * Verified against https://openrouter.ai/api/v1/models (2026-12-05).
+ * Verified against https://openrouter.ai/api/v1/models (2026-12-05 / 2026-12-14).
  */
-export const MODEL_COST_PER_1M: Record<string, { input: number; output: number }> = {
+export const MODEL_COST_PER_1M: Record<string, ModelPricingRate> = {
   'deepseek/deepseek-v3.2': { input: 0.259, output: 0.8 },
   'deepseek/deepseek-v4-flash': { input: 0.09, output: 0.18 },
   'google/gemini-3.5-flash-lite': { input: 0.3, output: 2.5 },
@@ -52,12 +75,75 @@ export const MODEL_COST_PER_1M: Record<string, { input: number; output: number }
   'mock/deep-guide': { input: 0, output: 0 },
 };
 
+export function parseModelPricingOverride(
+  rawJson: string | undefined,
+): Record<string, ModelPricingRate> {
+  if (!rawJson || rawJson.trim().length === 0) return {};
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(rawJson);
+  } catch (err) {
+    throw new UnknownModelPricingError(
+      'ICEBERG_MODEL_PRICING_JSON',
+      `Invalid ICEBERG_MODEL_PRICING_JSON: ${err instanceof Error ? err.message : String(err)}`,
+    );
+  }
+  if (!isRecord(parsed)) {
+    throw new UnknownModelPricingError(
+      'ICEBERG_MODEL_PRICING_JSON',
+      'Invalid ICEBERG_MODEL_PRICING_JSON: expected a JSON object mapping model IDs to { input, output }',
+    );
+  }
+  const result: Record<string, ModelPricingRate> = {};
+  for (const [modelId, entry] of Object.entries(parsed)) {
+    if (
+      !isRecord(entry) ||
+      typeof entry.input !== 'number' ||
+      !Number.isFinite(entry.input) ||
+      entry.input < 0 ||
+      typeof entry.output !== 'number' ||
+      !Number.isFinite(entry.output) ||
+      entry.output < 0
+    ) {
+      throw new UnknownModelPricingError(
+        modelId,
+        `Invalid ICEBERG_MODEL_PRICING_JSON entry for "${modelId}": expected finite non-negative { input, output }`,
+      );
+    }
+    result[modelId] = { input: entry.input, output: entry.output };
+  }
+  return result;
+}
+
+export function hasKnownModelPricing(
+  model: string,
+  extraPricing?: Record<string, ModelPricingRate>,
+): boolean {
+  if (extraPricing && Object.prototype.hasOwnProperty.call(extraPricing, model)) {
+    return true;
+  }
+  return Object.prototype.hasOwnProperty.call(MODEL_COST_PER_1M, model);
+}
+
+export function assertKnownModelPricing(
+  model: string,
+  extraPricing?: Record<string, ModelPricingRate>,
+): void {
+  if (!hasKnownModelPricing(model, extraPricing)) {
+    throw new UnknownModelPricingError(model);
+  }
+}
+
 export function estimateCostUsd(
   model: string,
   promptTokens: number,
   completionTokens: number,
+  extraPricing?: Record<string, ModelPricingRate>,
 ): number {
-  const rates = MODEL_COST_PER_1M[model];
+  const rates =
+    (extraPricing && Object.prototype.hasOwnProperty.call(extraPricing, model)
+      ? extraPricing[model]
+      : undefined) ?? MODEL_COST_PER_1M[model];
   if (!rates) return 0;
   return Number(
     ((promptTokens * rates.input + completionTokens * rates.output) / 1_000_000).toFixed(6),
@@ -78,6 +164,7 @@ export class OpenRouterProvider implements LLMProvider {
   private readonly deepModel: string;
   private readonly defaultTimeoutMs: number;
   private readonly maxRateLimitRetries: number;
+  private readonly extraPricing: Record<string, ModelPricingRate>;
   private readonly fetchImpl: typeof fetch;
 
   constructor(config: OpenRouterConfig = {}) {
@@ -90,7 +177,16 @@ export class OpenRouterProvider implements LLMProvider {
     this.deepModel = config.deep_guide_model ?? readEnv('DEEP_GUIDE_MODEL') ?? DEFAULT_DEEP_MODEL;
     this.defaultTimeoutMs = config.default_timeout_ms ?? 15_000;
     this.maxRateLimitRetries = config.max_rate_limit_retries ?? 1;
+    this.extraPricing = {
+      ...parseModelPricingOverride(readEnv('ICEBERG_MODEL_PRICING_JSON')),
+      ...(config.extra_pricing ?? {}),
+    };
     this.fetchImpl = config.fetch_impl ?? globalThis.fetch;
+
+    if (config.strict_pricing) {
+      assertKnownModelPricing(this.fastModel, this.extraPricing);
+      assertKnownModelPricing(this.deepModel, this.extraPricing);
+    }
   }
 
   resolveModel(role: LLMModelRole): string {
@@ -112,6 +208,7 @@ export class OpenRouterProvider implements LLMProvider {
       model,
       messages: request.messages,
       temperature: request.temperature ?? (request.role === 'fast_judge' ? 0 : 0.4),
+      usage: { include: true },
     };
     if (request.max_tokens !== undefined) {
       body.max_tokens = request.max_tokens;
@@ -158,6 +255,7 @@ export class OpenRouterProvider implements LLMProvider {
         let promptTokens = 0;
         let completionTokens = 0;
         let totalTokens = 0;
+        let reportedCostUsd: number | undefined;
 
         if (isRecord(payload)) {
           if (Array.isArray(payload.choices) && payload.choices.length > 0) {
@@ -180,6 +278,13 @@ export class OpenRouterProvider implements LLMProvider {
               typeof payload.usage.total_tokens === 'number'
                 ? payload.usage.total_tokens
                 : promptTokens + completionTokens;
+            if (
+              typeof payload.usage.cost === 'number' &&
+              Number.isFinite(payload.usage.cost) &&
+              payload.usage.cost >= 0
+            ) {
+              reportedCostUsd = Number(payload.usage.cost.toFixed(6));
+            }
           }
         }
 
@@ -188,7 +293,9 @@ export class OpenRouterProvider implements LLMProvider {
           completion_tokens: completionTokens,
           total_tokens: totalTokens,
           latency_ms: latencyMs,
-          estimated_cost_usd: estimateCostUsd(model, promptTokens, completionTokens),
+          estimated_cost_usd:
+            reportedCostUsd ??
+            estimateCostUsd(model, promptTokens, completionTokens, this.extraPricing),
         };
 
         const parsed = request.json_mode ? safeParseJson(content) : null;

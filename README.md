@@ -43,7 +43,7 @@ npm run build
 ### 2.2 本地启动服务端与 Web 端
 
 ```bash
-# 1. 启动后端 API 服务（默认 127.0.0.1:8787；未配置 OPENROUTER_API_KEY 时可使用测试内存/Mock 模式）
+# 1. 启动后端 API 服务（默认 127.0.0.1:8787；.env.example 默认启用 :memory: + LLM_MODE=mock，零成本开箱即跑）
 cp .env.example .env
 npm run start:server
 
