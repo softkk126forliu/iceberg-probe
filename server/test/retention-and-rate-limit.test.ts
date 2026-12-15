@@ -4,6 +4,7 @@ import type { AddressInfo } from 'node:net';
 import test from 'node:test';
 import {
   ServerDatabase,
+  SessionDialogueService,
   createIcebergServer,
   createRequestHandler,
 } from '../src/index.js';
@@ -140,7 +141,7 @@ test('PR-C #6: probe retention_days governs approved brief delivery retention an
     );
 
     const submitRes = await fetch(
-      `${bound.baseUrl}/api/sessions/${redeemed.session_id}/approval/submit`,
+      `${bound.baseUrl}/api/sessions/${redeemed.session_id}/approval`,
       {
         method: 'POST',
         headers: {
@@ -175,6 +176,9 @@ test('PR-C #6: probe retention_days governs approved brief delivery retention an
 test('PR-C #5: pre-route rate limiter blocks short-link brute force, ignores forged X-Forwarded-For by default, and caps audit rows', async () => {
   const db = new ServerDatabase(':memory:');
   const handler = createRequestHandler(db, {
+    dialogueService: new SessionDialogueService(db, {
+      quotaConfig: { max_turn_cost_usd: 0.15, max_turn_tokens: 15000 },
+    }),
     trustProxy: false,
     rateLimit: {
       shortLinkRedeem: { windowMs: 60_000, maxCount: 2 },
@@ -224,6 +228,9 @@ test('PR-C #5: pre-route rate limiter blocks short-link brute force, ignores for
 test('PR-C #5: anonymous failed-auth audit writes are throttled per IP even when under HTTP rate limit', async () => {
   const db = new ServerDatabase(':memory:');
   const handler = createRequestHandler(db, {
+    dialogueService: new SessionDialogueService(db, {
+      quotaConfig: { max_turn_cost_usd: 0.15, max_turn_tokens: 15000 },
+    }),
     trustProxy: true,
     disableRateLimit: true,
     anonymousAuditThrottle: { windowMs: 60_000, maxCount: 2 },
