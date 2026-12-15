@@ -82,7 +82,32 @@ export interface SessionDialogueOptions {
   /** Optional override primarily for unit tests; defaults to kernel default ('always'). */
   crisisClassifierMode?: CrisisClassifierMode;
   sharedTurnLock?: SessionTurnLock;
+  /** Optional heartbeat renewal interval in ms (default 1/3 of lease TTL; set 0 to disable). */
+  leaseHeartbeatIntervalMs?: number;
+  /** Hard end-to-end wall-clock budget for a single turn across all LLM calls/retries (default 180s). */
+  maxTurnDurationMs?: number;
   nowIso?: () => string;
+}
+
+const DEFAULT_MAX_TURN_DURATION_MS = 180_000;
+
+function wrapProviderWithTurnDeadline(provider: LLMProvider, maxDurationMs: number): LLMProvider {
+  const deadlineMs = Date.now() + maxDurationMs;
+  return {
+    name: provider.name,
+    async complete(req) {
+      const remainingMs = deadlineMs - Date.now();
+      if (remainingMs <= 0) {
+        throw new Error(`Turn deadline exceeded (${maxDurationMs}ms) before ${req.operation}`);
+      }
+      const effectiveTimeoutMs =
+        req.timeout_ms !== undefined ? Math.min(req.timeout_ms, remainingMs) : remainingMs;
+      return provider.complete({
+        ...req,
+        timeout_ms: effectiveTimeoutMs,
+      });
+    },
+  };
 }
 
 export type ProcessTurnOutcome =
@@ -380,6 +405,7 @@ export class SessionDialogueService {
     const leaseOwner = `${this.instanceId}:${generateResourceId('lse')}`;
     let leaseAcquired = false;
     let activeReservationId: string | undefined;
+    let leaseHeartbeatTimer: ReturnType<typeof setInterval> | null = null;
 
     try {
       const loaded = this.db.loadAuthenticatedSessionContext(sessionId, authHeader);
@@ -396,12 +422,13 @@ export class SessionDialogueService {
 
       // Multi-instance shared DB lease (#4): prevents two instances from running overlapping turns
       // on the same session even when in-process SessionTurnLock is separate per instance.
+      const leaseTtlSeconds = this.quotaConfig.lease_ttl_seconds ?? DEFAULT_LEASE_TTL_SECONDS;
       leaseAcquired = this.db.acquireSessionLease({
         session_id: ctx.session_id,
         probe_id: ctx.probe_id,
         initiator_id: ctx.initiator_id,
         lease_owner: leaseOwner,
-        ttl_seconds: this.quotaConfig.lease_ttl_seconds ?? DEFAULT_LEASE_TTL_SECONDS,
+        ttl_seconds: leaseTtlSeconds,
       });
       if (!leaseAcquired) {
         return {
@@ -409,6 +436,23 @@ export class SessionDialogueService {
           probe_id: ctx.probe_id,
           initiator_id: ctx.initiator_id,
         };
+      }
+
+      const heartbeatIntervalMs =
+        this.options.leaseHeartbeatIntervalMs ??
+        Math.max(1_000, Math.floor((leaseTtlSeconds * 1_000) / 3));
+      if (heartbeatIntervalMs > 0) {
+        leaseHeartbeatTimer = setInterval(() => {
+          try {
+            this.db.renewSessionLease(ctx.session_id, leaseOwner, leaseTtlSeconds);
+            if (activeReservationId) {
+              this.db.renewGlobalBudgetReservation(activeReservationId, leaseTtlSeconds);
+            }
+          } catch {
+            // Best-effort heartbeat; commit-time state_version guard remains authoritative.
+          }
+        }, heartbeatIntervalMs);
+        leaseHeartbeatTimer.unref();
       }
 
       const now = this.nowIso();
@@ -607,8 +651,13 @@ export class SessionDialogueService {
       activeReservationId = reservation.reservation_id;
 
       // Strictly R12: memory_store is undefined (longitudinal memory hard-disabled for unauthenticated respondents).
+      const maxTurnDurationMs = this.options.maxTurnDurationMs ?? DEFAULT_MAX_TURN_DURATION_MS;
+      const boundedProvider = wrapProviderWithTurnDeadline(
+        this.options.provider,
+        maxTurnDurationMs,
+      );
       const turnRes = await runTurn(state, userText, {
-        provider: this.options.provider,
+        provider: boundedProvider,
         memory_store: undefined,
         crisis_region: 'CN',
         crisis_classifier_mode: this.options.crisisClassifierMode,
@@ -789,6 +838,10 @@ export class SessionDialogueService {
         },
       };
     } finally {
+      if (leaseHeartbeatTimer !== null) {
+        clearInterval(leaseHeartbeatTimer);
+        leaseHeartbeatTimer = null;
+      }
       if (activeReservationId) {
         this.db.releaseGlobalBudgetReservation(activeReservationId);
       }
