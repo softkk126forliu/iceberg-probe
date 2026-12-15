@@ -4,8 +4,8 @@
 #
 # - Verifies Docker container health & HTTP security headers (CSP, X-Frame-Options)
 # - Provisions the operator's Initiator API Key (`icb_...`) into a 0600 file
-#   (`~/iceberg-probe/.initiator-credential.txt`) WITHOUT printing the plaintext
-#   secret into command logs
+#   outside the Git working tree (`~/.config/iceberg-probe/initiator-credential.txt`)
+#   WITHOUT printing the plaintext secret into command logs
 # - Verifies authenticated initiator endpoints (`/api/dashboard/probes`, `/api/usage`)
 # - Runs the repository's 162 workspace unit tests + 15 eval tests on the VPS
 # ==============================================================================
@@ -14,7 +14,9 @@ set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO_ROOT="$(cd "${SCRIPT_DIR}/.." && pwd)"
-CRED_FILE="${REPO_ROOT}/.initiator-credential.txt"
+DEFAULT_CRED_DIR="${HOME}/.config/iceberg-probe"
+CRED_FILE="${ICEBERG_CRED_FILE:-${DEFAULT_CRED_DIR}/initiator-credential.txt}"
+LEGACY_CRED_FILE="${REPO_ROOT}/.initiator-credential.txt"
 CONTAINER_NAME="iceberg-probe-app"
 PORT="${1:-80}"
 BASE_URL="http://127.0.0.1:${PORT}"
@@ -31,6 +33,12 @@ echo "Security headers verified: CSP + X-Frame-Options: DENY + Cache-Control: no
 
 echo "=== [2/4] Provisioning Initiator credential (stored in ${CRED_FILE}, mode 0600) ==="
 umask 077
+mkdir -p -m 700 "$(dirname "${CRED_FILE}")"
+if [[ ! -s "${CRED_FILE}" ]] && [[ -s "${LEGACY_CRED_FILE}" ]] && [[ "${CRED_FILE}" != "${LEGACY_CRED_FILE}" ]]; then
+  mv "${LEGACY_CRED_FILE}" "${CRED_FILE}"
+  chmod 600 "${CRED_FILE}"
+  echo "Migrated legacy credential file out of repository to ${CRED_FILE}"
+fi
 if [[ ! -s "${CRED_FILE}" ]]; then
   INIT_JSON="$(docker exec "${CONTAINER_NAME}" node deploy/create-initiator.mjs "VPS 测试工作台" --json)"
   node -e '

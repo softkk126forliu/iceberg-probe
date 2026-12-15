@@ -38,6 +38,9 @@ jobs:
       - name: Install dependencies
         run: npm ci
 
+      - name: Audit production runtime dependencies (omit dev)
+        run: npm audit --omit=dev --audit-level=high
+
       - name: Run full workspace verification (typecheck, unit tests, evals, sync, manifest)
         env:
           ICEBERG_API_ORIGIN: ${{ vars.ICEBERG_API_ORIGIN || 'https://api.iceberg-probe.example' }}
@@ -90,9 +93,29 @@ jobs:
       - name: Build web production bundle
         run: npm run build:web
 
+      - name: Resolve API origin & record Debug APK target
+        id: api_origin
+        env:
+          RAW_ORIGIN: ${{ vars.ICEBERG_API_ORIGIN }}
+        run: |
+          if [ -z "${RAW_ORIGIN}" ] || [[ "${RAW_ORIGIN}" == *.example ]]; then
+            EFFECTIVE="${RAW_ORIGIN:-https://api.iceberg-probe.example}"
+            echo "origin=${EFFECTIVE}" >> "$GITHUB_OUTPUT"
+            echo "artifact_suffix=-placeholder-api" >> "$GITHUB_OUTPUT"
+            {
+              echo "### Debug APK Notice"
+              echo ""
+              echo "> **警告**：当前仓库未配置真实生产域名变量 \`ICEBERG_API_ORIGIN\`，本次 Debug APK 使用占位域名 \`${EFFECTIVE}\`，**仅可用于界面布局与模拟桥测试，无法连接真实后端联调**。"
+            } >> "$GITHUB_STEP_SUMMARY"
+          else
+            echo "origin=${RAW_ORIGIN}" >> "$GITHUB_OUTPUT"
+            echo "artifact_suffix=" >> "$GITHUB_OUTPUT"
+            echo "### Debug APK Target: \`${RAW_ORIGIN}\`" >> "$GITHUB_STEP_SUMMARY"
+          fi
+
       - name: Sync web bundle & boot loader into app/www
         env:
-          ICEBERG_API_ORIGIN: ${{ vars.ICEBERG_API_ORIGIN || 'https://api.iceberg-probe.example' }}
+          ICEBERG_API_ORIGIN: ${{ steps.api_origin.outputs.origin }}
         run: |
           node app/scripts/sync-web.mjs
           node app/scripts/sync-web.mjs --verify
@@ -111,7 +134,7 @@ jobs:
       - name: Upload Debug APK artifact
         uses: actions/upload-artifact@65c4c4a1ddee5b72f698fdd19549f0f0fb45cf08 # v4.6.0
         with:
-          name: iceberg-probe-debug-${{ github.sha }}
+          name: iceberg-probe-debug${{ steps.api_origin.outputs.artifact_suffix }}-${{ github.sha }}
           path: app/android/app/build/outputs/apk/debug/app-debug.apk
           if-no-files-found: error
           retention-days: 14
@@ -161,9 +184,22 @@ jobs:
       - name: Install npm dependencies
         run: npm ci
 
+      - name: Validate production ICEBERG_API_ORIGIN (fail-closed for Release APK)
+        env:
+          RAW_ORIGIN: ${{ vars.ICEBERG_API_ORIGIN }}
+        run: |
+          if [ -z "${RAW_ORIGIN}" ]; then
+            echo "::error::Signed Release APK requires repository variable ICEBERG_API_ORIGIN to be configured."
+            exit 1
+          fi
+          if [[ "${RAW_ORIGIN}" != https://* ]] || [[ "${RAW_ORIGIN}" == *.example ]]; then
+            echo "::error::Invalid ICEBERG_API_ORIGIN '${RAW_ORIGIN}'. Release APK requires a real https:// production origin (placeholder *.example domains are rejected)."
+            exit 1
+          fi
+
       - name: Build web & sync into Capacitor Android
         env:
-          ICEBERG_API_ORIGIN: ${{ vars.ICEBERG_API_ORIGIN || 'https://api.iceberg-probe.example' }}
+          ICEBERG_API_ORIGIN: ${{ vars.ICEBERG_API_ORIGIN }}
         run: |
           npm run build:web
           node app/scripts/sync-web.mjs

@@ -21,9 +21,9 @@
   ./deploy/vps-docker.sh up
   ./deploy/verify-vps.sh 80
   ```
-- **查看发起人登录凭证（`icb_...` 明文仅保存在 VPS `0600` 文件中）**：
+- **查看发起人登录凭证（`icb_...` 明文仅保存在仓库外部 `0600` 文件中）**：
   ```bash
-  ssh <your-vps-host> "cat ~/iceberg-probe/.initiator-credential.txt"
+  ssh <your-vps-host> "cat ~/.config/iceberg-probe/initiator-credential.txt"
   ```
 - **本机浏览器免开公网防火墙立即访问（推荐 · SSH 本地隧道）**：
   在本机终端运行：
