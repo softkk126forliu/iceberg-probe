@@ -24,6 +24,7 @@ import {
   type CreateProbeInput,
 } from './db.js';
 import { CLOSING_MESSAGES } from './quota.js';
+import { BoundedWindowLimiter, type WindowLimitRule } from './rate-limit.js';
 import { SessionDialogueService } from './session.js';
 import {
   NON_MEDICAL_DISCLAIMER,
@@ -100,15 +101,20 @@ interface RequestContext {
   userAgent: string;
 }
 
-function extractContext(req: IncomingMessage): RequestContext {
-  const forwarded = req.headers['x-forwarded-for'];
-  const firstForwarded =
-    typeof forwarded === 'string'
-      ? forwarded.split(',')[0]?.trim()
-      : Array.isArray(forwarded)
-        ? forwarded[0]?.split(',')[0]?.trim()
-        : undefined;
-  const sourceIp = firstForwarded || req.socket.remoteAddress || 'unknown';
+function extractContext(req: IncomingMessage, trustProxy: boolean): RequestContext {
+  let sourceIp = req.socket.remoteAddress || 'unknown';
+  if (trustProxy) {
+    const forwarded = req.headers['x-forwarded-for'];
+    const firstForwarded =
+      typeof forwarded === 'string'
+        ? forwarded.split(',')[0]?.trim()
+        : Array.isArray(forwarded)
+          ? forwarded[0]?.split(',')[0]?.trim()
+          : undefined;
+    if (firstForwarded) {
+      sourceIp = firstForwarded;
+    }
+  }
   const uaRaw = req.headers['user-agent'];
   const userAgent = typeof uaRaw === 'string' ? uaRaw.slice(0, 128) : '';
   return { sourceIp, userAgent };
@@ -325,6 +331,11 @@ function validateCreateProbeBody(
   };
 }
 
+export interface RouterRateLimitConfig {
+  shortLinkRedeem?: WindowLimitRule;
+  apiGeneral?: WindowLimitRule;
+}
+
 export interface RouterOptions {
   /** Base URL used when formatting short link URLs (default http://127.0.0.1:8787). */
   publicBaseUrl?: string;
@@ -332,6 +343,16 @@ export interface RouterOptions {
   dialogueService?: SessionDialogueService;
   /** Optional Step 3c approval service; instantiated with default options if omitted. */
   approvalService?: SessionApprovalService;
+  /** Only trust X-Forwarded-For when running behind a trusted reverse proxy (default false). */
+  trustProxy?: boolean;
+  /** Disable HTTP rate limiting (default false). */
+  disableRateLimit?: boolean;
+  /** Custom rate limit windows per route bucket. */
+  rateLimit?: RouterRateLimitConfig;
+  /** Throttle anonymous failed-auth / failed-redeem audit_logs writes per IP (default 20 / 60s). */
+  anonymousAuditThrottle?: WindowLimitRule;
+  /** Optional clock override for deterministic limiter tests. */
+  nowMs?: () => number;
 }
 
 function validateNodeDecisionsArray(
@@ -391,6 +412,26 @@ export function createRequestHandler(
     (options.publicBaseUrl ?? 'http://127.0.0.1:8787').replace(/\/+$/, '');
   const dialogue = options.dialogueService ?? new SessionDialogueService(db);
   const approval = options.approvalService ?? new SessionApprovalService(db);
+  const trustProxy = options.trustProxy ?? false;
+  const disableRateLimit = options.disableRateLimit ?? false;
+  const rateLimiter = new BoundedWindowLimiter({ nowMs: options.nowMs });
+  const auditThrottleLimiter = new BoundedWindowLimiter({ nowMs: options.nowMs });
+  const redeemRule: WindowLimitRule = options.rateLimit?.shortLinkRedeem ?? {
+    windowMs: 60_000,
+    maxCount: 60,
+  };
+  const generalRule: WindowLimitRule = options.rateLimit?.apiGeneral ?? {
+    windowMs: 60_000,
+    maxCount: 300,
+  };
+  const anonAuditRule: WindowLimitRule = options.anonymousAuditThrottle ?? {
+    windowMs: 60_000,
+    maxCount: 20,
+  };
+
+  function shouldRecordAnonymousFailureAudit(sourceIp: string, bucket: string): boolean {
+    return auditThrottleLimiter.consume(`audit:${bucket}:${sourceIp}`, anonAuditRule).allowed;
+  }
 
   function requireInitiatorAuth(
     req: IncomingMessage,
@@ -403,14 +444,16 @@ export function createRequestHandler(
       typeof authHeader === 'string' && /^Bearer\s+ics_/i.test(authHeader.trim());
     const auth = db.authenticateInitiatorBearer(authHeader);
     if (!auth.ok) {
-      db.appendAuditLog({
-        event_type: isRespondentTokenAttempt ? 'unauthorized_access_attempt' : 'auth_failed',
-        outcome: 'denied',
-        initiator_id: auth.initiator_id ?? null,
-        source_ip: ctx.sourceIp,
-        user_agent: ctx.userAgent,
-        reason: isRespondentTokenAttempt ? 'respondent_token_on_initiator_endpoint' : auth.reason,
-      });
+      if (shouldRecordAnonymousFailureAudit(ctx.sourceIp, 'auth_failed')) {
+        db.appendAuditLog({
+          event_type: isRespondentTokenAttempt ? 'unauthorized_access_attempt' : 'auth_failed',
+          outcome: 'denied',
+          initiator_id: auth.initiator_id ?? null,
+          source_ip: ctx.sourceIp,
+          user_agent: ctx.userAgent,
+          reason: isRespondentTokenAttempt ? 'respondent_token_on_initiator_endpoint' : auth.reason,
+        });
+      }
       sendUnauthorized(res);
       return null;
     }
@@ -460,7 +503,7 @@ export function createRequestHandler(
   }
 
   return async (req: IncomingMessage, res: ServerResponse): Promise<void> => {
-    const ctx = extractContext(req);
+    const ctx = extractContext(req, trustProxy);
     const method = (req.method ?? 'GET').toUpperCase();
     const rawUrl = req.url ?? '/';
 
@@ -484,6 +527,31 @@ export function createRequestHandler(
           schema_version: db.schemaVersion(),
         });
         return;
+      }
+
+      // Pre-route per-IP rate limiting BEFORE any DB auth or audit_logs writes (PR-C #5)
+      if (!disableRateLimit && (pathname === '/api' || pathname.startsWith('/api/'))) {
+        const isRedeemRoute =
+          method === 'POST' && /^\/api\/short-links\/[^/]+\/redeem$/.test(pathname);
+        const bucketKey = isRedeemRoute ? `rate:redeem:${ctx.sourceIp}` : `rate:api:${ctx.sourceIp}`;
+        const rule = isRedeemRoute ? redeemRule : generalRule;
+        const limitCheck = rateLimiter.consume(bucketKey, rule);
+        if (!limitCheck.allowed) {
+          const body = JSON.stringify({
+            error: 'rate_limited',
+            message: 'Too many requests, please retry later',
+          });
+          res.writeHead(429, {
+            'Content-Type': 'application/json; charset=utf-8',
+            'Content-Length': Buffer.byteLength(body, 'utf8'),
+            'Cache-Control': 'no-store, no-cache, must-revalidate',
+            Pragma: 'no-cache',
+            'X-Content-Type-Options': 'nosniff',
+            'Retry-After': String(limitCheck.retryAfterSeconds),
+          });
+          res.end(body);
+          return;
+        }
       }
 
       // ----------------------------------------------------------------------
@@ -815,16 +883,18 @@ export function createRequestHandler(
 
         const redeemed = db.redeemShortLink(token);
         if (!redeemed.ok) {
-          db.appendAuditLog({
-            event_type: 'short_link_access_denied',
-            outcome: 'denied',
-            initiator_id: redeemed.initiator_id ?? null,
-            probe_id: redeemed.probe_id ?? null,
-            short_link_id: redeemed.short_link_id ?? null,
-            source_ip: ctx.sourceIp,
-            user_agent: ctx.userAgent,
-            reason: redeemed.reason,
-          });
+          if (shouldRecordAnonymousFailureAudit(ctx.sourceIp, 'short_link_redeem_denied')) {
+            db.appendAuditLog({
+              event_type: 'short_link_access_denied',
+              outcome: 'denied',
+              initiator_id: redeemed.initiator_id ?? null,
+              probe_id: redeemed.probe_id ?? null,
+              short_link_id: redeemed.short_link_id ?? null,
+              source_ip: ctx.sourceIp,
+              user_agent: ctx.userAgent,
+              reason: redeemed.reason,
+            });
+          }
           sendUniformLinkUnavailable(res);
           return;
         }
