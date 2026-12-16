@@ -367,6 +367,21 @@ export function App() {
     [apiClient, hydrateActivatedSession, rotateSessionGeneration],
   );
 
+  const soloConfigLoadedRef = useRef(false);
+
+  const ensureSoloConfigLoaded = useCallback(() => {
+    if (soloConfigLoadedRef.current) return;
+    soloConfigLoadedRef.current = true;
+    void apiClient
+      .getSoloConfig()
+      .then((cfg) => {
+        setSoloAccessCodeRequired(Boolean(cfg.access_code_required));
+      })
+      .catch(() => {
+        soloConfigLoadedRef.current = false;
+      });
+  }, [apiClient]);
+
   // Auto-redeem if opened via `/s/:token` or `/?t=:token`.
   useEffect(() => {
     const token = extractShortLinkTokenFromLocation(
@@ -378,23 +393,6 @@ export function App() {
       void performRedeem(token, true);
     }
   }, [performRedeem]);
-
-  // Query Solo capability config while on landing screen (determines whether to show access code input).
-  useEffect(() => {
-    if (hasActiveSession) return;
-    const controller = new AbortController();
-    void apiClient
-      .getSoloConfig(controller.signal)
-      .then((cfg) => {
-        if (!controller.signal.aborted) {
-          setSoloAccessCodeRequired(Boolean(cfg.access_code_required));
-        }
-      })
-      .catch(() => {
-        // Non-fatal: landing remains usable and 403 solo_access_code_invalid auto-reveals the input if needed.
-      });
-    return () => controller.abort();
-  }, [apiClient, hasActiveSession]);
 
   const handleSendTurn = async (text: string) => {
     const capturedGeneration = generationRef.current;
@@ -835,6 +833,7 @@ export function App() {
         soloAccessCodeRequired={soloAccessCodeRequired}
         soloErrorMessage={soloError}
         errorMessage={landingError}
+        onSoloInteract={ensureSoloConfigLoaded}
         onStartSolo={(topic, accessCode) => void performSoloStart(topic, accessCode)}
         onManualRedeem={(token) => void performRedeem(token, false)}
       />

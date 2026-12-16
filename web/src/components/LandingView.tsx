@@ -14,6 +14,7 @@ interface LandingViewProps {
   soloAccessCodeRequired: boolean;
   soloErrorMessage: string | null;
   errorMessage: string | null;
+  onSoloInteract?: () => void;
   onStartSolo: (topic: string, accessCode?: string) => void;
   onManualRedeem: (token: string) => void;
 }
@@ -24,6 +25,7 @@ export function LandingView({
   soloAccessCodeRequired,
   soloErrorMessage,
   errorMessage,
+  onSoloInteract,
   onStartSolo,
   onManualRedeem,
 }: LandingViewProps) {
@@ -128,6 +130,7 @@ export function LandingView({
                       className="chip-button chip-button--example"
                       data-testid={`solo-example-${idx}`}
                       onClick={() => {
+                        onSoloInteract?.();
                         setSoloTopic(example);
                         setSoloInputError(null);
                       }}
@@ -149,7 +152,9 @@ export function LandingView({
                   className="text-input"
                   maxLength={MAX_SOLO_TOPIC_CHARS}
                   value={soloTopic}
+                  onFocus={() => onSoloInteract?.()}
                   onChange={(e) => {
+                    onSoloInteract?.();
                     setSoloTopic(e.target.value);
                     if (soloInputError) setSoloInputError(null);
                   }}

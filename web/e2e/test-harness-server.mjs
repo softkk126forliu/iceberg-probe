@@ -241,6 +241,7 @@ const apiHandler = createRequestHandler(iceberg.db, {
   publicBaseUrl: `http://127.0.0.1:${APP_PORT}`,
   dialogueService: iceberg.dialogueService,
   approvalService: iceberg.approvalService,
+  disableRateLimit: true,
 });
 
 const appServer = createWebStaticServer({
