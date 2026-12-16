@@ -1807,6 +1807,7 @@ export class ServerDatabase {
     this.nowIso = options.nowIso ?? (() => new Date().toISOString());
     this.db = openSqliteDatabase(dbPath);
     this.db.exec('PRAGMA foreign_keys = ON;');
+    this.db.exec('PRAGMA secure_delete = ON;');
     if (dbPath !== ':memory:') {
       this.db.exec('PRAGMA journal_mode = WAL;');
     }
@@ -2958,6 +2959,7 @@ export class ServerDatabase {
         .get(input.session_id) as { tokens_used: number } | undefined;
 
       this.db.exec('COMMIT');
+      this.checkpointTruncateIfPersistent();
       return { scrubbed: true, new_tokens_used: Number(sesRow?.tokens_used ?? 0) };
     } catch (err) {
       try {
@@ -3795,6 +3797,9 @@ export class ServerDatabase {
     const purged_histories = this.purgeExpiredDialogueHistory(now);
     const purged_deliveries = this.purgeExpiredApprovedDeliveries(now);
     const { purged_sessions, purged_probes } = this.purgeExpiredRecords(now);
+    if (purged_histories + purged_deliveries + purged_sessions + purged_probes > 0) {
+      this.checkpointTruncateIfPersistent();
+    }
     return {
       ran_at: now,
       purged_histories,
@@ -3802,5 +3807,19 @@ export class ServerDatabase {
       purged_sessions,
       purged_probes,
     };
+  }
+
+  /**
+   * Truncate WAL frames on persistent databases after sensitive deletions so
+   * zeroed pages from `PRAGMA secure_delete = ON` are flushed and old WAL bytes
+   * do not linger on disk (PR-E H2).
+   */
+  private checkpointTruncateIfPersistent(): void {
+    if (this.dbPath === ':memory:') return;
+    try {
+      this.db.exec('PRAGMA wal_checkpoint(TRUNCATE);');
+    } catch {
+      // Best-effort under concurrent readers; next sweep or close will checkpoint.
+    }
   }
 }

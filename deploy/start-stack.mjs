@@ -125,10 +125,13 @@ async function main() {
       mkdirSync(dirname(dbPath), { recursive: true });
     }
 
+    const trustProxy = process.env.ICEBERG_TRUST_PROXY?.trim().toLowerCase() === 'true';
+
     const iceberg = createIcebergServer({
       dbPath,
       publicBaseUrl,
       provider,
+      trustProxy,
       quotaConfig: {
         ...(globalDailyCap !== undefined ? { global_daily_cost_cap_usd: globalDailyCap } : {}),
         max_turn_cost_usd: maxTurnCostUsd,
@@ -141,6 +144,7 @@ async function main() {
       publicBaseUrl,
       dialogueService: iceberg.dialogueService,
       approvalService: iceberg.approvalService,
+      trustProxy,
     });
 
     const webServer = createWebStaticServer({

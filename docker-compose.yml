@@ -11,6 +11,7 @@ services:
       HOST: 0.0.0.0
       PORT: 4173
       ICEBERG_DB_PATH: /data/iceberg.sqlite
+      ICEBERG_TRUST_PROXY: "true"
     volumes:
       - iceberg_data:/data
     expose:

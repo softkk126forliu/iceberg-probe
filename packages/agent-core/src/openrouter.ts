@@ -53,7 +53,20 @@ export class UnknownModelPricingError extends Error {
 
 const DEFAULT_BASE_URL = 'https://openrouter.ai/api/v1';
 export const DEFAULT_FAST_MODEL = 'deepseek/deepseek-v3.2';
-export const DEFAULT_DEEP_MODEL = 'deepseek/deepseek-v3.2';
+export const DEFAULT_DEEP_MODEL = 'anthropic/claude-haiku-4.5';
+
+export function getModelFamily(model: string): string {
+  const normalized = model.trim().toLowerCase();
+  const slashIdx = normalized.indexOf('/');
+  return slashIdx > 0 ? normalized.slice(0, slashIdx) : normalized;
+}
+
+export function hasIndependentDualModels(fastModel: string, deepModel: string): boolean {
+  return (
+    fastModel.trim().toLowerCase() !== deepModel.trim().toLowerCase() &&
+    getModelFamily(fastModel) !== getModelFamily(deepModel)
+  );
+}
 
 /**
  * Published OpenRouter USD cost per 1M tokens for budgeting visibility (R9, K-4, K-6).
@@ -186,6 +199,12 @@ export class OpenRouterProvider implements LLMProvider {
     if (config.strict_pricing) {
       assertKnownModelPricing(this.fastModel, this.extraPricing);
       assertKnownModelPricing(this.deepModel, this.extraPricing);
+      if (!hasIndependentDualModels(this.fastModel, this.deepModel)) {
+        console.warn(
+          `[MODEL_INDEPENDENCE_WARNING] fast_judge (${this.fastModel}) and deep_guide (${this.deepModel}) ` +
+            `share the same model/family. Configure distinct model families for independent critique.`,
+        );
+      }
     }
   }
 
