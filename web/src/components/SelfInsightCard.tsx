@@ -1,13 +1,19 @@
 import {
   NON_MEDICAL_DISCLAIMER,
+  type FlowMode,
   type RespondentDeliverablesView,
 } from '../api/types.js';
 import { NODE_STATUS_LABELS } from '../state/sessionStore.js';
+import { BSetAnnotationForm } from './BSetAnnotationForm.js';
+import type { DialogueMessage } from './DialogueView.js';
 
 interface SelfInsightCardProps {
   deliverables: RespondentDeliverablesView | null;
+  flowMode?: FlowMode;
+  messages?: readonly DialogueMessage[];
   onGoToApproval: () => void;
   onBackToDialogue: () => void;
+  onStartNewSolo?: () => void;
 }
 
 const CONVERGENCE_BADGES: Record<
@@ -21,21 +27,30 @@ const CONVERGENCE_BADGES: Record<
 
 export function SelfInsightCard({
   deliverables,
+  flowMode = 'delegated',
+  messages = [],
   onGoToApproval,
   onBackToDialogue,
+  onStartNewSolo,
 }: SelfInsightCardProps) {
+  const isSolo = flowMode === 'solo';
+
   if (!deliverables) {
     return (
       <section className="panel-card" data-testid="self-insight-empty">
         <h2>尚未生成自我洞察卡</h2>
-        <p>完成对话收口或点击右上角「直接出简报」后，可在此查看《自我通透卡》。</p>
+        <p>
+          完成对话收口或点击右上角「{isSolo ? '直接出洞察卡' : '直接出简报'}」后，可在此查看《自我通透卡》。
+        </p>
         <div className="panel-actions">
           <button type="button" className="btn btn--secondary" onClick={onBackToDialogue}>
             返回对话
           </button>
-          <button type="button" className="btn btn--primary" onClick={onGoToApproval}>
-            进入核准页
-          </button>
+          {!isSolo && (
+            <button type="button" className="btn btn--primary" onClick={onGoToApproval}>
+              进入核准页
+            </button>
+          )}
         </div>
       </section>
     );
@@ -53,7 +68,9 @@ export function SelfInsightCard({
       <div className="panel-card">
         <div className="section-header-row">
           <div>
-            <p className="eyebrow">受访者自留 · 不自动发送</p>
+            <p className="eyebrow">
+              {isSolo ? '自用深潜 · 仅你本人可见' : '受访者自留 · 不自动发送'}
+            </p>
             <h1 className="section-title">自我通透卡</h1>
           </div>
           <span className={`status-pill status-pill--${badge.tone}`} data-testid="convergence-status-badge">
@@ -128,20 +145,41 @@ export function SelfInsightCard({
           </div>
         </div>
 
+        {isSolo && messages.length > 0 && (
+          <BSetAnnotationForm
+            flowMode={flowMode}
+            messages={messages}
+            defaultConvergenceStatus={card.convergence_status}
+          />
+        )}
+
         <footer className="disclaimer-box">
           <strong>非医疗声明：</strong>
           {card.disclaimer || NON_MEDICAL_DISCLAIMER}
         </footer>
 
         <div className="panel-actions panel-actions--stack">
-          <button
-            type="button"
-            className="btn btn--primary btn--full"
-            data-testid="insight-proceed-approval"
-            onClick={onGoToApproval}
-          >
-            下一步：逐节点核准与脱敏分享
-          </button>
+          {!isSolo ? (
+            <button
+              type="button"
+              className="btn btn--primary btn--full"
+              data-testid="insight-proceed-approval"
+              onClick={onGoToApproval}
+            >
+              下一步：逐节点核准与脱敏分享
+            </button>
+          ) : (
+            onStartNewSolo && (
+              <button
+                type="button"
+                className="btn btn--primary btn--full"
+                data-testid="solo-new-session-button"
+                onClick={onStartNewSolo}
+              >
+                结束本次并开始新梳理
+              </button>
+            )
+          )}
           <button
             type="button"
             className="btn btn--ghost btn--full"

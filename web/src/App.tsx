@@ -106,6 +106,9 @@ export function App() {
 
   const [hasActiveSession, setHasActiveSession] = useState(false);
   const [isRedeeming, setIsRedeeming] = useState(false);
+  const [isStartingSolo, setIsStartingSolo] = useState(false);
+  const [soloAccessCodeRequired, setSoloAccessCodeRequired] = useState(false);
+  const [soloError, setSoloError] = useState<string | null>(null);
   const [landingError, setLandingError] = useState<string | null>(null);
 
   const [probe, setProbe] = useState<RespondentProbeView | null>(null);
@@ -150,6 +153,7 @@ export function App() {
       scrubTokenFromBrowserUrl();
 
       setIsRedeeming(false);
+      setIsStartingSolo(false);
       setIsSendingTurn(false);
       setIsEscaping(false);
       setIsWithdrawingTop(false);
@@ -174,6 +178,7 @@ export function App() {
       setTurnError(null);
       setCrisisState(null);
       setActiveTab('dialogue');
+      setSoloError(null);
       setLandingError(errorMsg);
     },
     [rotateSessionGeneration],
@@ -247,6 +252,50 @@ export function App() {
     [apiClient, enterCrisisHalt, wipeSessionAndReturnToLanding],
   );
 
+  const hydrateActivatedSession = useCallback(
+    async (activated: RedeemShortLinkResponse, capturedGeneration: number) => {
+      sessionIdRef.current = activated.session_id;
+      sessionTokenRef.current = activated.session_token;
+
+      const openingGreeting =
+        activated.probe.opening_prompt?.trim() ||
+        (activated.probe.flow_mode === 'solo'
+          ? `你好，我们围绕「${activated.probe.topic}」聊几轮。不用组织完美语言，直接说说你眼下最卡住或最在意的地方就行。`
+          : `你好，本次会前梳理围绕「${activated.probe.topic}」展开。不用准备标准答案，直接说说你眼下最在意的一点即可。`);
+
+      setProbe(activated.probe);
+      setPhase(activated.phase);
+      setApprovalStatus(activated.approval_status);
+      setSessionExpiresAt(activated.session_expires_at);
+      setSessionExpired(false);
+      setTurnNumber(0);
+      setMaxTurns(activated.probe.max_turns);
+      setDerivedDepth(1);
+      setMessages([
+        {
+          id: 'opening-0',
+          role: 'assistant',
+          text: openingGreeting,
+        },
+      ]);
+      setCandidateChips([]);
+      setClosureReason(null);
+      setClosingMessage(null);
+      setDeliverables(null);
+      setApprovalState(null);
+      setStagedNodeEdits({});
+      setTurnError(null);
+      setCrisisState(null);
+      setSoloError(null);
+      setLandingError(null);
+      setActiveTab('dialogue');
+      setHasActiveSession(true);
+
+      await refreshApprovalState(capturedGeneration);
+    },
+    [refreshApprovalState],
+  );
+
   const performRedeem = useCallback(
     async (token: string, useInitialDedupe = false) => {
       const { generation: capturedGeneration, signal } = rotateSessionGeneration();
@@ -255,6 +304,7 @@ export function App() {
 
       setIsRedeeming(true);
       setLandingError(null);
+      setSoloError(null);
       // Scrub URL immediately BEFORE awaiting network so the short-link token never lingers (§5.1).
       scrubTokenFromBrowserUrl();
 
@@ -264,41 +314,7 @@ export function App() {
           : await apiClient.redeemShortLink(token, signal);
 
         if (generationRef.current !== capturedGeneration) return;
-
-        sessionIdRef.current = redeemed.session_id;
-        sessionTokenRef.current = redeemed.session_token;
-
-        const openingGreeting =
-          redeemed.probe.opening_prompt?.trim() ||
-          `你好，本次会前梳理围绕「${redeemed.probe.topic}」展开。不用准备标准答案，直接说说你眼下最在意的一点即可。`;
-
-        setProbe(redeemed.probe);
-        setPhase(redeemed.phase);
-        setApprovalStatus(redeemed.approval_status);
-        setSessionExpiresAt(redeemed.session_expires_at);
-        setSessionExpired(false);
-        setTurnNumber(0);
-        setMaxTurns(redeemed.probe.max_turns);
-        setDerivedDepth(1);
-        setMessages([
-          {
-            id: 'opening-0',
-            role: 'assistant',
-            text: openingGreeting,
-          },
-        ]);
-        setCandidateChips([]);
-        setClosureReason(null);
-        setClosingMessage(null);
-        setDeliverables(null);
-        setApprovalState(null);
-        setStagedNodeEdits({});
-        setTurnError(null);
-        setCrisisState(null);
-        setActiveTab('dialogue');
-        setHasActiveSession(true);
-
-        await refreshApprovalState(capturedGeneration);
+        await hydrateActivatedSession(redeemed, capturedGeneration);
       } catch (err) {
         if (generationRef.current !== capturedGeneration) return;
         if (err instanceof RespondentApiError && err.kind === 'aborted') return;
@@ -311,8 +327,60 @@ export function App() {
         }
       }
     },
-    [apiClient, refreshApprovalState, rotateSessionGeneration, wipeSessionAndReturnToLanding],
+    [apiClient, hydrateActivatedSession, rotateSessionGeneration, wipeSessionAndReturnToLanding],
   );
+
+  const performSoloStart = useCallback(
+    async (topic: string, accessCode?: string) => {
+      const { generation: capturedGeneration, signal } = rotateSessionGeneration();
+      sessionTokenRef.current = null;
+      sessionIdRef.current = null;
+
+      setIsStartingSolo(true);
+      setSoloError(null);
+      setLandingError(null);
+
+      try {
+        const created = await apiClient.createSoloSession(
+          { topic, access_code: accessCode },
+          signal,
+        );
+        if (generationRef.current !== capturedGeneration) return;
+        await hydrateActivatedSession(created, capturedGeneration);
+      } catch (err) {
+        if (generationRef.current !== capturedGeneration) return;
+        if (err instanceof RespondentApiError && err.kind === 'aborted') return;
+        if (err instanceof RespondentApiError && err.kind === 'solo_access_code_invalid') {
+          setSoloAccessCodeRequired(true);
+          setSoloError(err.message);
+          return;
+        }
+        const msg =
+          err instanceof RespondentApiError ? err.message : GENERIC_SERVER_ERROR_MESSAGE;
+        setSoloError(msg);
+      } finally {
+        if (generationRef.current === capturedGeneration) {
+          setIsStartingSolo(false);
+        }
+      }
+    },
+    [apiClient, hydrateActivatedSession, rotateSessionGeneration],
+  );
+
+  const soloConfigLoadedRef = useRef(false);
+
+  const ensureSoloConfigLoaded = useCallback(() => {
+    if (soloConfigLoadedRef.current) return;
+    soloConfigLoadedRef.current = true;
+    void apiClient
+      .getSoloConfig()
+      .then((cfg) => {
+        setSoloAccessCodeRequired(Boolean(cfg.access_code_required));
+      })
+      .catch(() => {
+        soloConfigLoadedRef.current = false;
+      });
+  }, [apiClient]);
 
   // Auto-redeem if opened via `/s/:token` or `/?t=:token`.
   useEffect(() => {
@@ -761,19 +829,26 @@ export function App() {
     return (
       <LandingView
         isRedeeming={isRedeeming}
+        isStartingSolo={isStartingSolo}
+        soloAccessCodeRequired={soloAccessCodeRequired}
+        soloErrorMessage={soloError}
         errorMessage={landingError}
+        onSoloInteract={ensureSoloConfigLoaded}
+        onStartSolo={(topic, accessCode) => void performSoloStart(topic, accessCode)}
         onManualRedeem={(token) => void performRedeem(token, false)}
       />
     );
   }
 
   const isCompleted = phase === 'completed';
+  const isSolo = probe.flow_mode === 'solo';
 
   return (
     <div
       className="app-viewport"
       data-testid="respondent-session-shell"
       data-session-expired={sessionExpired ? 'true' : 'false'}
+      data-flow-mode={probe.flow_mode}
     >
       <IcebergCapsuleBar
         derivedDepth={derivedDepth}
@@ -782,6 +857,7 @@ export function App() {
         drawerOpen={drawerOpen}
         phase={phase}
         approvalStatus={approvalStatus}
+        isSolo={isSolo}
         sessionExpired={sessionExpired}
         isEscaping={isEscaping}
         isWithdrawing={isWithdrawingTop}
@@ -819,17 +895,19 @@ export function App() {
         >
           2. 自我洞察卡{deliverables ? ' ●' : ''}
         </button>
-        <button
-          type="button"
-          className={`stage-tab ${activeTab === 'approval' ? 'stage-tab--active' : ''}`}
-          data-testid="tab-approval"
-          onClick={() => {
-            setActiveTab('approval');
-            void refreshApprovalState();
-          }}
-        >
-          3. 核准与分享{approvalStatus === 'approved' ? ' ✓' : ''}
-        </button>
+        {!isSolo && (
+          <button
+            type="button"
+            className={`stage-tab ${activeTab === 'approval' ? 'stage-tab--active' : ''}`}
+            data-testid="tab-approval"
+            onClick={() => {
+              setActiveTab('approval');
+              void refreshApprovalState();
+            }}
+          >
+            3. 核准与分享{approvalStatus === 'approved' ? ' ✓' : ''}
+          </button>
+        )}
       </nav>
 
       {closingMessage && activeTab !== 'dialogue' && (
@@ -865,15 +943,18 @@ export function App() {
         {activeTab === 'insight' && (
           <SelfInsightCard
             deliverables={deliverables}
+            flowMode={probe.flow_mode}
+            messages={messages}
             onGoToApproval={() => {
               setActiveTab('approval');
               void refreshApprovalState();
             }}
             onBackToDialogue={() => setActiveTab('dialogue')}
+            onStartNewSolo={() => wipeSessionAndReturnToLanding(null)}
           />
         )}
 
-        {activeTab === 'approval' && (
+        {!isSolo && activeTab === 'approval' && (
           <ApprovalShareView
             key={sessionGeneration}
             approvalState={approvalState}

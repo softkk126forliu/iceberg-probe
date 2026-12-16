@@ -56,6 +56,12 @@ export const DEFAULT_SESSION_TTL_HOURS = 23;
 export const DEFAULT_RETENTION_DAYS = 30;
 export const DEFAULT_MAX_TURNS = 8;
 export const DEFAULT_MAX_TOKENS = 20_000;
+/**
+ * Dedicated system initiator namespace for direct self-exploration (`flow_mode = 'solo'`).
+ * Never issued any `initiator_credentials` row, so no caller can authenticate as it or list
+ * other users' solo sessions via initiator endpoints.
+ */
+export const SOLO_SYSTEM_INITIATOR_ID = 'ini_solo_system';
 
 export class UnsupportedNodeRuntimeError extends Error {
   constructor(message: string) {
@@ -1603,6 +1609,19 @@ export interface AuthFailure {
   initiator_id?: string;
 }
 
+export interface CreateSoloSessionInput {
+  topic: string;
+  opening_prompt?: string;
+  max_turns?: number;
+}
+
+export interface CreateSoloSessionResult {
+  probe_id: string;
+  initiator_id: string;
+  short_link_id: string;
+  response: RedeemShortLinkResponse;
+}
+
 export type RedeemShortLinkResult =
   | {
       ok: true;
@@ -1989,6 +2008,155 @@ export class ServerDatabase {
       .prepare('SELECT initiator_id FROM short_links WHERE id = ?')
       .get(linkId) as { initiator_id: string } | undefined;
     return row !== undefined && row.initiator_id !== callerInitiatorId;
+  }
+
+  /**
+   * Create a direct self-exploration (`flow_mode = 'solo'`) session without requiring an
+   * initiator API key or one-time short link.
+   *
+   * Security invariants:
+   *  - Owned by `SOLO_SYSTEM_INITIATOR_ID` (which has zero rows in `initiator_credentials`),
+   *    so no initiator account can ever read or enumerate solo probes/sessions.
+   *  - Short link is persisted immediately as `redeemed` with a discarded CSPRNG token hash
+   *    and is never redeemable externally.
+   *  - Bound session is anonymous (`subject_id = NULL`, `is_anonymous = 1`, R12) and inherits
+   *    standard `expires_at` / `purge_after` retention sweep guarantees.
+   */
+  createSoloSession(input: CreateSoloSessionInput): CreateSoloSessionResult {
+    const now = this.nowIso();
+    const probeId = generateResourceId('prb');
+    const linkId = generateResourceId('lnk');
+    const sessionId = generateResourceId('ses');
+    const discardedLinkTokenHash = sha256Hex(generateShortLinkToken());
+    const sessionTok = generateSessionToken();
+
+    const topic = input.topic.trim();
+    const openingPrompt = (input.opening_prompt ?? '').trim();
+    const maxTurns = input.max_turns ?? DEFAULT_MAX_TURNS;
+    const probeExpiresAt = addHoursIso(now, DEFAULT_PROBE_TTL_HOURS);
+    const purgeAfter = addDaysIso(now, DEFAULT_RETENTION_DAYS);
+    const rawSessionExpiresAt = addHoursIso(now, DEFAULT_SESSION_TTL_HOURS);
+    const sessionExpiresAt =
+      rawSessionExpiresAt < purgeAfter ? rawSessionExpiresAt : probeExpiresAt;
+    const historyExpiresAt = addHoursIso(now, DEFAULT_SESSION_TTL_HOURS);
+    const historyPurgeAfter = addHoursIso(now, DEFAULT_SESSION_TTL_HOURS + 1);
+
+    this.db.exec('BEGIN IMMEDIATE');
+    try {
+      this.db
+        .prepare(
+          `INSERT OR IGNORE INTO initiators (id, display_name, role_context, status, created_at, updated_at)
+           VALUES (?, 'Solo Self-Exploration (System)', 'general', 'active', ?, ?)`,
+        )
+        .run(SOLO_SYSTEM_INITIATOR_ID, now, now);
+
+      this.db
+        .prepare(
+          `INSERT INTO probes (
+            id, initiator_id, topic, opening_prompt, flow_mode, workplace_delegated,
+            status, max_turns, max_tokens, expires_at, purge_after, created_at, updated_at
+          ) VALUES (?, ?, ?, ?, 'solo', 0, 'active', ?, ?, ?, ?, ?, ?)`,
+        )
+        .run(
+          probeId,
+          SOLO_SYSTEM_INITIATOR_ID,
+          topic,
+          openingPrompt,
+          maxTurns,
+          DEFAULT_MAX_TOKENS,
+          probeExpiresAt,
+          purgeAfter,
+          now,
+          now,
+        );
+
+      this.db
+        .prepare(
+          `INSERT INTO short_links (
+            id, probe_id, initiator_id, token_hash, status, expires_at,
+            redeemed_at, redeemed_session_id, created_at
+          ) VALUES (?, ?, ?, ?, 'redeemed', ?, ?, ?, ?)`,
+        )
+        .run(
+          linkId,
+          probeId,
+          SOLO_SYSTEM_INITIATOR_ID,
+          discardedLinkTokenHash,
+          probeExpiresAt,
+          now,
+          sessionId,
+          now,
+        );
+
+      this.db
+        .prepare(
+          `INSERT INTO sessions (
+            id, probe_id, initiator_id, short_link_id, session_token_hash,
+            subject_id, is_anonymous, phase, crisis_halted, turn_count, tokens_used,
+            approval_status, expires_at, purge_after, created_at, updated_at
+          ) VALUES (?, ?, ?, ?, ?, NULL, 1, 'exploring', 0, 0, 0, 'unapproved', ?, ?, ?, ?)`,
+        )
+        .run(
+          sessionId,
+          probeId,
+          SOLO_SYSTEM_INITIATOR_ID,
+          linkId,
+          sessionTok.hash,
+          sessionExpiresAt,
+          purgeAfter,
+          now,
+          now,
+        );
+
+      if (getSchemaVersion(this.db) >= 3) {
+        this.db
+          .prepare(
+            `INSERT INTO session_runtime_states (
+              session_id, probe_id, initiator_id, history_expires_at, history_purge_after,
+              last_active_at, updated_at
+            ) VALUES (?, ?, ?, ?, ?, ?, ?)`,
+          )
+          .run(
+            sessionId,
+            probeId,
+            SOLO_SYSTEM_INITIATOR_ID,
+            historyExpiresAt,
+            historyPurgeAfter,
+            now,
+            now,
+          );
+      }
+
+      this.db.exec('COMMIT');
+
+      return {
+        probe_id: probeId,
+        initiator_id: SOLO_SYSTEM_INITIATOR_ID,
+        short_link_id: linkId,
+        response: {
+          session_id: sessionId,
+          session_token: sessionTok.plaintext,
+          phase: 'exploring',
+          approval_status: 'unapproved',
+          session_expires_at: sessionExpiresAt,
+          probe: buildRespondentProbeView({
+            topic,
+            opening_prompt: openingPrompt,
+            flow_mode: 'solo',
+            workplace_delegated: false,
+            max_turns: maxTurns,
+            expires_at: probeExpiresAt,
+          }),
+        },
+      };
+    } catch (err) {
+      try {
+        this.db.exec('ROLLBACK');
+      } catch {
+        // ignore
+      }
+      throw err;
+    }
   }
 
   /**

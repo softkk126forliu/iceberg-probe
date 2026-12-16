@@ -134,6 +134,292 @@ textarea {
   margin-bottom: 6px;
 }
 
+/* Landing: How-it-works + Solo Self-Exploration + Delegated Divider */
+.how-it-works {
+  margin: 0 0 18px;
+  padding: 12px 14px 12px 30px;
+  border-radius: var(--radius-md);
+  background: var(--bg-subtle);
+  color: var(--text-secondary);
+  font-size: 0.88rem;
+  line-height: 1.55;
+}
+
+.how-it-works li {
+  margin-bottom: 4px;
+}
+
+.how-it-works li:last-child {
+  margin-bottom: 0;
+}
+
+.landing-section--solo {
+  padding: 16px 14px;
+  border-radius: var(--radius-md);
+  border: 1px solid #bfdbfe;
+  background: #f8fbff;
+}
+
+.landing-section-header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 10px;
+}
+
+.landing-section-title {
+  margin: 0;
+  font-size: 1.02rem;
+  color: var(--text-primary);
+}
+
+.landing-section-badge {
+  font-size: 0.74rem;
+  font-weight: 600;
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+
+.solo-examples {
+  margin-bottom: 12px;
+}
+
+.solo-examples-label {
+  display: block;
+  font-size: 0.82rem;
+  color: var(--text-muted);
+  margin-bottom: 6px;
+}
+
+.solo-example-chips {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.chip-button--example {
+  text-align: left;
+  font-size: 0.84rem;
+  line-height: 1.4;
+  padding: 7px 10px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border);
+  background: var(--bg-surface);
+  color: var(--text-secondary);
+  cursor: pointer;
+}
+
+.chip-button--example:hover {
+  border-color: var(--accent);
+  color: var(--accent);
+  background: #eff6ff;
+}
+
+.solo-access-code-field {
+  margin-top: 10px;
+}
+
+.landing-divider {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin: 18px 0 14px;
+  color: var(--text-muted);
+  font-size: 0.8rem;
+}
+
+.landing-divider::before,
+.landing-divider::after {
+  content: '';
+  flex: 1;
+  height: 1px;
+  background: var(--border);
+}
+
+/* Self-Insight Card: B-set Annotation Draft Export (Issue #13) */
+.b-draft-export-box {
+  margin-top: 16px;
+  padding: 14px;
+  border-radius: var(--radius-md);
+  border: 1px dashed var(--border);
+  background: var(--bg-page);
+}
+
+.b-draft-export-title {
+  margin: 0 0 6px;
+  font-size: 0.94rem;
+  color: var(--text-primary);
+}
+
+.b-draft-export-desc {
+  margin: 0 0 10px;
+  font-size: 0.84rem;
+  color: var(--text-secondary);
+  line-height: 1.55;
+}
+
+.b-draft-export-desc code {
+  font-size: 0.8rem;
+  padding: 1px 4px;
+  border-radius: 4px;
+  background: var(--bg-subtle);
+}
+
+.b-draft-export-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.b-draft-export-status {
+  margin: 8px 0 0;
+  font-size: 0.82rem;
+  color: var(--success);
+}
+
+/* Guided B-set annotation form inside SelfInsightCard */
+.b-guided-form {
+  margin-top: 14px;
+  padding-top: 14px;
+  border-top: 1px solid var(--border);
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.b-form-row {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.b-form-subhead {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+}
+
+.b-form-hint {
+  margin: 0;
+  font-size: 0.82rem;
+  color: var(--text-muted);
+}
+
+.b-form-id-input {
+  max-width: 140px;
+}
+
+.b-form-textarea,
+.b-turn-textarea {
+  width: 100%;
+  padding: 8px 10px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--bg-surface);
+  color: var(--text-primary);
+  font-size: 0.88rem;
+  line-height: 1.5;
+  resize: vertical;
+}
+
+.b-turns-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  max-height: 320px;
+  overflow-y: auto;
+  padding-right: 2px;
+}
+
+.b-turn-item {
+  padding: 8px 10px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border);
+  background: var(--bg-surface);
+  opacity: 0.72;
+}
+
+.b-turn-item--selected {
+  border-color: #93c5fd;
+  background: #f8fbff;
+  opacity: 1;
+}
+
+.b-turn-item-top {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 6px;
+}
+
+.b-turn-check,
+.b-evidence-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 0.82rem;
+  cursor: pointer;
+}
+
+.b-evidence-toggle {
+  color: var(--accent);
+  font-weight: 600;
+}
+
+.b-role-tag {
+  font-size: 0.74rem;
+  font-weight: 700;
+  padding: 1px 6px;
+  border-radius: 4px;
+}
+
+.b-role-tag--user {
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+
+.b-role-tag--agent {
+  background: var(--bg-subtle);
+  color: var(--text-secondary);
+}
+
+.b-turn-num {
+  font-size: 0.76rem;
+  color: var(--text-muted);
+}
+
+.b-turn-collapsed-preview {
+  margin: 0;
+  font-size: 0.8rem;
+  color: var(--text-muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.b-radio-group {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.b-radio-option {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 0.86rem;
+  color: var(--text-secondary);
+  cursor: pointer;
+}
+
 /* Top Bar: Iceberg Capsule + Escape Valve */
 .top-bar {
   position: sticky;

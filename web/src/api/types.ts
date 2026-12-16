@@ -8,6 +8,7 @@ export const NON_MEDICAL_DISCLAIMER =
   '本工具仅用于会前沟通准备与核心诉求梳理，不属于医疗器械、心理诊断或临床心理治疗服务。';
 
 export const MAX_TURN_TEXT_CHARS = 2000;
+export const MAX_SOLO_TOPIC_CHARS = 200;
 export const MAX_EDITED_LABEL_CHARS = 240;
 export const MAX_REQUEST_BODY_BYTES = 16 * 1024;
 export const MAX_KNOWN_LIST_ITEMS = 50;
@@ -68,6 +69,18 @@ export interface RespondentProbeView {
   max_turns: number;
   expires_at: string;
   disclaimer: string;
+}
+
+export interface SoloConfigResponse {
+  solo_enabled: boolean;
+  access_code_required: boolean;
+}
+
+export interface CreateSoloSessionInput {
+  topic: string;
+  opening_prompt?: string;
+  max_turns?: number;
+  access_code?: string;
 }
 
 export interface RedeemShortLinkResponse {

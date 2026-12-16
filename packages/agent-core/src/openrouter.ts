@@ -32,6 +32,12 @@ export interface OpenRouterConfig {
   max_rate_limit_retries?: number;
   /** When true, reject any fast/deep model missing from MODEL_COST_PER_1M / extra_pricing at construction time. */
   strict_pricing?: boolean;
+  /**
+   * When true (default), pass `reasoning: { enabled: false }` on `json_mode` structured calls so
+   * thinking/reasoning models do not exhaust `max_tokens` on hidden reasoning and truncate JSON.
+   * Falls back automatically if a reasoning-only model rejects the parameter with HTTP 400.
+   */
+  disable_reasoning_for_json?: boolean;
   /** Optional operator-supplied USD per 1M token rates for additional models. */
   extra_pricing?: Record<string, ModelPricingRate>;
   fetch_impl?: typeof fetch;
@@ -177,6 +183,7 @@ export class OpenRouterProvider implements LLMProvider {
   private readonly deepModel: string;
   private readonly defaultTimeoutMs: number;
   private readonly maxRateLimitRetries: number;
+  private readonly disableReasoningForJson: boolean;
   private readonly extraPricing: Record<string, ModelPricingRate>;
   private readonly fetchImpl: typeof fetch;
 
@@ -190,6 +197,7 @@ export class OpenRouterProvider implements LLMProvider {
     this.deepModel = config.deep_guide_model ?? readEnv('DEEP_GUIDE_MODEL') ?? DEFAULT_DEEP_MODEL;
     this.defaultTimeoutMs = config.default_timeout_ms ?? 15_000;
     this.maxRateLimitRetries = config.max_rate_limit_retries ?? 1;
+    this.disableReasoningForJson = config.disable_reasoning_for_json ?? true;
     this.extraPricing = {
       ...parseModelPricingOverride(readEnv('ICEBERG_MODEL_PRICING_JSON')),
       ...(config.extra_pricing ?? {}),
@@ -232,11 +240,17 @@ export class OpenRouterProvider implements LLMProvider {
     if (request.max_tokens !== undefined) {
       body.max_tokens = request.max_tokens;
     }
+    let reasoningDisabledRequested = false;
     if (request.json_mode) {
       body.response_format = { type: 'json_object' };
+      if (this.disableReasoningForJson) {
+        body.reasoning = { enabled: false };
+        reasoningDisabledRequested = true;
+      }
     }
 
     let attempt = 0;
+    let retriedWithoutReasoning = false;
     while (true) {
       const start = Date.now();
       const controller = new AbortController();
@@ -264,6 +278,19 @@ export class OpenRouterProvider implements LLMProvider {
 
         if (!res.ok) {
           const errBody = await res.text().catch(() => '');
+          if (
+            res.status === 400 &&
+            reasoningDisabledRequested &&
+            !retriedWithoutReasoning &&
+            /reason/i.test(errBody)
+          ) {
+            retriedWithoutReasoning = true;
+            delete body.reasoning;
+            if (typeof body.max_tokens === 'number') {
+              body.max_tokens = Math.max(body.max_tokens * 3, 2048);
+            }
+            continue;
+          }
           throw new Error(`OpenRouter HTTP ${res.status}: ${errBody.slice(0, 200)}`);
         }
 

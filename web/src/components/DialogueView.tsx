@@ -128,8 +128,23 @@ export function DialogueView({
 
         {complianceNotice && showComplianceDetail && (
           <div className="compliance-detail-box" data-testid="inline-compliance-notice">
-            <p>原始对话不会回传给发起人（加密短期留存 {complianceNotice.history_retention_hours} 小时）。</p>
-            <p>已核准简报最长留存 {complianceNotice.delivery_retention_days} 天，有效期内可随时撤回。</p>
+            {probe.flow_mode === 'solo' ? (
+              <p>
+                自用深潜模式仅本人可见，不会向任何发起人或第三方回传（服务端加密短期留存{' '}
+                {complianceNotice.history_retention_hours} 小时后自动清除）。
+              </p>
+            ) : (
+              <>
+                <p>
+                  原始对话不会回传给发起人（加密短期留存 {complianceNotice.history_retention_hours}{' '}
+                  小时）。
+                </p>
+                <p>
+                  已核准简报最长留存 {complianceNotice.delivery_retention_days}{' '}
+                  天，有效期内可随时撤回。
+                </p>
+              </>
+            )}
             <p>{complianceNotice.sensitive_info_note}</p>
             <p>{complianceNotice.cross_border_note}</p>
             <p className="legal-status-note">
@@ -179,20 +194,22 @@ export function DialogueView({
             <div className="closure-actions">
               <button
                 type="button"
-                className="btn btn--secondary"
+                className={probe.flow_mode === 'solo' ? 'btn btn--primary' : 'btn btn--secondary'}
                 data-testid="goto-insight-button"
                 onClick={onGoToInsight}
               >
                 查看自我洞察卡
               </button>
-              <button
-                type="button"
-                className="btn btn--primary"
-                data-testid="goto-approval-button"
-                onClick={onGoToApproval}
-              >
-                去逐节点核准与脱敏分享
-              </button>
+              {probe.flow_mode !== 'solo' && (
+                <button
+                  type="button"
+                  className="btn btn--primary"
+                  data-testid="goto-approval-button"
+                  onClick={onGoToApproval}
+                >
+                  去逐节点核准与脱敏分享
+                </button>
+              )}
             </div>
           </div>
         )}

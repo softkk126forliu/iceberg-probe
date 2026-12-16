@@ -16,11 +16,13 @@ import {
   MAX_KNOWN_ITEM_CHARS,
   MAX_KNOWN_LIST_ITEMS,
   MAX_REQUEST_BODY_BYTES,
+  MAX_SOLO_TOPIC_CHARS,
   MAX_TURN_TEXT_CHARS,
   NON_MEDICAL_DISCLAIMER,
   type ApprovalPreviewInput,
   type ApprovalSubmitInput,
   type CompletedConflictPayload,
+  type CreateSoloSessionInput,
   type CrisisConflictPayload,
   type ExpiredPayload,
   type GuardrailRejectedPayload,
@@ -34,11 +36,14 @@ import {
   type RespondentEscapeResponse,
   type RespondentSessionResponse,
   type RespondentTurnResponse,
+  type SoloConfigResponse,
 } from './types.js';
 
 export type ApiErrorKind =
   | 'aborted'
   | 'link_unavailable'
+  | 'solo_access_code_invalid'
+  | 'rate_limited'
   | 'session_invalid'
   | 'invalid_request'
   | 'payload_too_large'
@@ -315,6 +320,25 @@ export class RespondentApiClient {
       });
     }
 
+    if (res.status === 403 && errCode === 'solo_access_code_invalid') {
+      throw new RespondentApiError({
+        kind: 'solo_access_code_invalid',
+        status: 403,
+        message:
+          typeof errBody?.message === 'string' && errBody.message.length > 0
+            ? errBody.message
+            : '访问口令无效或未填写，请向分享者确认后再试。',
+      });
+    }
+
+    if (res.status === 429 || errCode === 'rate_limited') {
+      throw new RespondentApiError({
+        kind: 'rate_limited',
+        status: 429,
+        message: '请求过于频繁，请稍候片刻再试。',
+      });
+    }
+
     if (res.status === 401 || res.status === 404) {
       throw new RespondentApiError({
         kind: 'session_invalid',
@@ -460,6 +484,46 @@ export class RespondentApiClient {
       kind: 'invalid_request',
       status: res.status,
       message: '请求参数有误，请检查填写内容后重试。',
+    });
+  }
+
+  /** GET /api/solo/config — check whether Solo mode requires an access code. */
+  getSoloConfig(signal?: AbortSignal): Promise<SoloConfigResponse> {
+    return this.requestJson<SoloConfigResponse>('/api/solo/config', {
+      method: 'GET',
+      signal,
+    });
+  }
+
+  /** POST /api/solo/sessions — start a direct Solo self-exploration session (no short link). */
+  createSoloSession(
+    input: CreateSoloSessionInput,
+    signal?: AbortSignal,
+  ): Promise<RedeemShortLinkResponse> {
+    const topic = input.topic.trim();
+    if (topic.length === 0 || topic.length > MAX_SOLO_TOPIC_CHARS) {
+      return Promise.reject(
+        new RespondentApiError({
+          kind: 'invalid_request',
+          status: 400,
+          message: `请用 1–${MAX_SOLO_TOPIC_CHARS} 字写下想梳理的议题。`,
+        }),
+      );
+    }
+    const body: Record<string, unknown> = { topic };
+    if (input.opening_prompt !== undefined && input.opening_prompt.trim().length > 0) {
+      body.opening_prompt = input.opening_prompt.trim();
+    }
+    if (input.max_turns !== undefined) {
+      body.max_turns = input.max_turns;
+    }
+    if (input.access_code !== undefined && input.access_code.trim().length > 0) {
+      body.access_code = input.access_code.trim();
+    }
+    return this.requestJson<RedeemShortLinkResponse>('/api/solo/sessions', {
+      method: 'POST',
+      body,
+      signal,
     });
   }
 

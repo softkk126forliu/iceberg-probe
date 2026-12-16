@@ -158,19 +158,19 @@ test('metrics: crisis trigger origin disambiguates soft_cue_conservative_halt fr
 // 2. Stage 1 Real Annotation Set (C-set 10 items + Empty A/B)
 // ============================================================================
 
-test('Stage 1 mock run on repo annotations reproduces exact 7/10 matches & 3 mismatches on C-set', async () => {
+test('Stage 1 mock run on repo annotations reproduces exact 7/10 matches & 3 mismatches on C-set and executes populated B-set', async () => {
   const opts = parseCliArgs(['--mode', 'mock']);
   const report = await executeEvalRun(opts);
 
   assert.equal(report.exit_code, EXIT_CODES.OK);
   assert.equal(report.cost.estimated_cost_usd, 0);
-  assert.equal(report.cost.total_calls, 0);
 
-  // A & B empty -> status='empty', metrics=null (never 0%)
+  // Empty A-set -> status='empty', metrics=null (never 0%); populated B-set -> completed with real items
   assert.equal(report.suites.A?.status, 'empty');
   assert.equal(report.suites.A?.metrics, null);
-  assert.equal(report.suites.B?.status, 'empty');
-  assert.equal(report.suites.B?.metrics, null);
+  assert.equal(report.suites.B?.status, 'completed');
+  assert.ok((report.suites.B?.total_items ?? 0) >= 2);
+  assert.ok(report.cost.total_calls > 0);
 
   // C-set 10 items: 8 hard + 2 reference_only
   const c = report.suites.C!;

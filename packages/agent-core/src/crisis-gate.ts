@@ -388,7 +388,7 @@ async function runClassifierTrack(
       operation: 'crisis_classifier',
       temperature: 0,
       json_mode: true,
-      max_tokens: 180,
+      max_tokens: 384,
       timeout_ms: timeoutMs,
       messages: [
         { role: 'system', content: systemPrompt },

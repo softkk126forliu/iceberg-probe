@@ -195,6 +195,8 @@ test('D5: promotion needs a recorded accept; test needs confirmation and a human
   const dir = mkdtempSync(join(tmpdir(), 'dg-'));
   try {
     cpSync(ANNOTATIONS, dir, { recursive: true });
+    // Isolate from repo's growing human_real test set so this test deterministically exercises the 0-human_real guard.
+    writeFileSync(join(dir, 'b-core-b.json'), '[]\n', 'utf8');
     await runDatagen({ set: 'B', slots: 1, seed: 5, mode: 'mock', maxCostUsd: 1, out: dir, dryRun: false }, { log: () => {} });
     const id = (JSON.parse(readFileSync(join(dir, 'candidates/b-synthetic.json'), 'utf8')) as Array<{ id: string }>)[0]!.id;
 

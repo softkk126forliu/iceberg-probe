@@ -208,7 +208,7 @@ export async function runWorker(
     operation: 'worker',
     temperature: options.retry_feedback ? 0.2 : 0.4,
     json_mode: true,
-    max_tokens: 450,
+    max_tokens: 1024,
     timeout_ms: options.timeout_ms ?? 15_000,
     metadata: {
       route: route.node,
