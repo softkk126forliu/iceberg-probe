@@ -15,6 +15,7 @@
 
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import { SessionApprovalService } from './approval.js';
+import { safeEqualHex, sha256Hex } from './crypto.js';
 import {
   DEFAULT_PROBE_TTL_HOURS,
   DEFAULT_RETENTION_DAYS,
@@ -90,6 +91,12 @@ const CREATE_PROBE_ALLOWED_KEYS = new Set([
 ]);
 
 const ISSUE_SHORT_LINK_ALLOWED_KEYS = new Set(['expires_in_hours']);
+const SOLO_SESSION_ALLOWED_KEYS = new Set([
+  'topic',
+  'opening_prompt',
+  'max_turns',
+  'access_code',
+]);
 const ROTATE_CREDENTIAL_ALLOWED_KEYS = new Set([
   'label',
   'expires_in_days',
@@ -346,6 +353,7 @@ function validateCreateProbeBody(
 
 export interface RouterRateLimitConfig {
   shortLinkRedeem?: WindowLimitRule;
+  soloCreate?: WindowLimitRule;
   apiGeneral?: WindowLimitRule;
 }
 
@@ -356,6 +364,8 @@ export interface RouterOptions {
   dialogueService?: SessionDialogueService;
   /** Optional Step 3c approval service; instantiated with default options if omitted. */
   approvalService?: SessionApprovalService;
+  /** Optional access code required for `POST /api/solo/sessions` when exposed publicly. */
+  soloAccessCode?: string;
   /** Only trust X-Forwarded-For when running behind a trusted reverse proxy (default false). */
   trustProxy?: boolean;
   /** Disable HTTP rate limiting (default false). */
@@ -425,6 +435,8 @@ export function createRequestHandler(
     (options.publicBaseUrl ?? 'http://127.0.0.1:8787').replace(/\/+$/, '');
   const dialogue = options.dialogueService ?? new SessionDialogueService(db);
   const approval = options.approvalService ?? new SessionApprovalService(db);
+  const soloAccessCodeTrimmed = options.soloAccessCode?.trim() || '';
+  const soloAccessCodeHash = soloAccessCodeTrimmed ? sha256Hex(soloAccessCodeTrimmed) : null;
   const trustProxy = options.trustProxy ?? false;
   const disableRateLimit = options.disableRateLimit ?? false;
   const rateLimiter = new BoundedWindowLimiter({ nowMs: options.nowMs });
@@ -432,6 +444,10 @@ export function createRequestHandler(
   const redeemRule: WindowLimitRule = options.rateLimit?.shortLinkRedeem ?? {
     windowMs: 60_000,
     maxCount: 60,
+  };
+  const soloCreateRule: WindowLimitRule = options.rateLimit?.soloCreate ?? {
+    windowMs: 60_000,
+    maxCount: 20,
   };
   const generalRule: WindowLimitRule = options.rateLimit?.apiGeneral ?? {
     windowMs: 60_000,
@@ -546,8 +562,17 @@ export function createRequestHandler(
       if (!disableRateLimit && (pathname === '/api' || pathname.startsWith('/api/'))) {
         const isRedeemRoute =
           method === 'POST' && /^\/api\/short-links\/[^/]+\/redeem$/.test(pathname);
-        const bucketKey = isRedeemRoute ? `rate:redeem:${ctx.sourceIp}` : `rate:api:${ctx.sourceIp}`;
-        const rule = isRedeemRoute ? redeemRule : generalRule;
+        const isSoloCreateRoute = method === 'POST' && pathname === '/api/solo/sessions';
+        const bucketKey = isRedeemRoute
+          ? `rate:redeem:${ctx.sourceIp}`
+          : isSoloCreateRoute
+            ? `rate:solo:${ctx.sourceIp}`
+            : `rate:api:${ctx.sourceIp}`;
+        const rule = isRedeemRoute
+          ? redeemRule
+          : isSoloCreateRoute
+            ? soloCreateRule
+            : generalRule;
         const limitCheck = rateLimiter.consume(bucketKey, rule);
         if (!limitCheck.allowed) {
           const body = JSON.stringify({
@@ -565,6 +590,131 @@ export function createRequestHandler(
           res.end(body);
           return;
         }
+      }
+
+      // ----------------------------------------------------------------------
+      // GET /api/solo/config — Public capability check for Solo Self-Exploration
+      // ----------------------------------------------------------------------
+      if (method === 'GET' && pathname === '/api/solo/config') {
+        sendJson(res, 200, {
+          solo_enabled: true,
+          access_code_required: soloAccessCodeHash !== null,
+        });
+        return;
+      }
+
+      // ----------------------------------------------------------------------
+      // POST /api/solo/sessions — Direct Solo Self-Exploration (no short link)
+      // ----------------------------------------------------------------------
+      if (method === 'POST' && pathname === '/api/solo/sessions') {
+        const body = await readJsonObjectBody(req);
+        const keyCheck = checkAllowedBodyKeys(body, SOLO_SESSION_ALLOWED_KEYS);
+        if (!keyCheck.ok) {
+          if (keyCheck.hasForbiddenInjection) {
+            db.appendAuditLog({
+              event_type: 'unauthorized_access_attempt',
+              outcome: 'denied',
+              source_ip: ctx.sourceIp,
+              user_agent: ctx.userAgent,
+              reason: 'forbidden_body_field_injection',
+            });
+          }
+          sendJson(res, 400, {
+            error: 'invalid_request',
+            message: 'Request body contains disallowed or unrecognized fields',
+          });
+          return;
+        }
+
+        if (soloAccessCodeHash !== null) {
+          const rawCode = typeof body.access_code === 'string' ? body.access_code.trim() : '';
+          const codeMatches = rawCode.length > 0 && safeEqualHex(sha256Hex(rawCode), soloAccessCodeHash);
+          if (!codeMatches) {
+            if (shouldRecordAnonymousFailureAudit(ctx.sourceIp, 'solo_access_code_invalid')) {
+              db.appendAuditLog({
+                event_type: 'auth_failed',
+                outcome: 'denied',
+                source_ip: ctx.sourceIp,
+                user_agent: ctx.userAgent,
+                reason: 'solo_access_code_invalid',
+              });
+            }
+            sendJson(res, 403, {
+              error: 'solo_access_code_invalid',
+              message: '访问口令无效或未填写，请向分享者确认后再试。',
+            });
+            return;
+          }
+        } else if (body.access_code !== undefined && typeof body.access_code !== 'string') {
+          sendJson(res, 400, {
+            error: 'invalid_request',
+            message: 'access_code must be a string when provided',
+          });
+          return;
+        }
+
+        if (typeof body.topic !== 'string') {
+          sendJson(res, 400, { error: 'invalid_request', message: 'topic must be a string' });
+          return;
+        }
+        const topic = body.topic.trim();
+        if (topic.length === 0 || topic.length > 200) {
+          sendJson(res, 400, {
+            error: 'invalid_request',
+            message: 'topic must be between 1 and 200 characters',
+          });
+          return;
+        }
+
+        let openingPrompt: string | undefined;
+        if (body.opening_prompt !== undefined) {
+          if (typeof body.opening_prompt !== 'string' || body.opening_prompt.length > 1000) {
+            sendJson(res, 400, {
+              error: 'invalid_request',
+              message: 'opening_prompt must be a string <= 1000 characters',
+            });
+            return;
+          }
+          openingPrompt = body.opening_prompt;
+        }
+
+        let maxTurns: number | undefined;
+        if (body.max_turns !== undefined) {
+          if (
+            typeof body.max_turns !== 'number' ||
+            !Number.isInteger(body.max_turns) ||
+            body.max_turns < 1 ||
+            body.max_turns > 12
+          ) {
+            sendJson(res, 400, {
+              error: 'invalid_request',
+              message: 'max_turns must be an integer between 1 and 12',
+            });
+            return;
+          }
+          maxTurns = body.max_turns;
+        }
+
+        const created = db.createSoloSession({
+          topic,
+          opening_prompt: openingPrompt,
+          max_turns: maxTurns,
+        });
+
+        db.appendAuditLog({
+          event_type: 'probe_created',
+          outcome: 'success',
+          initiator_id: created.initiator_id,
+          probe_id: created.probe_id,
+          short_link_id: created.short_link_id,
+          session_id: created.response.session_id,
+          source_ip: ctx.sourceIp,
+          user_agent: ctx.userAgent,
+          reason: 'solo_session_created',
+        });
+
+        sendJson(res, 201, created.response);
+        return;
       }
 
       // ----------------------------------------------------------------------
@@ -1588,6 +1738,23 @@ export function createRequestHandler(
             hotlines: outcome.hotlines,
             deliverables: null,
             disclaimer: NON_MEDICAL_DISCLAIMER,
+          });
+          return;
+        }
+        if (outcome.kind === 'solo_no_delivery') {
+          db.appendAuditLog({
+            event_type: 'session_access_denied',
+            outcome: 'denied',
+            initiator_id: outcome.initiator_id,
+            probe_id: outcome.probe_id,
+            session_id: sessionId,
+            source_ip: ctx.sourceIp,
+            user_agent: ctx.userAgent,
+            reason: 'solo_no_delivery',
+          });
+          sendJson(res, 409, {
+            error: 'solo_no_delivery',
+            message: '自用深潜模式仅本人可见，无需向发起人回传简报。',
           });
           return;
         }

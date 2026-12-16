@@ -63,6 +63,8 @@ export interface CreateServerOptions {
   retentionSweepIntervalMs?: number;
   /** Trust X-Forwarded-For header only when behind a trusted reverse proxy (default false / env ICEBERG_TRUST_PROXY=true). */
   trustProxy?: boolean;
+  /** Optional access code required by `POST /api/solo/sessions` when exposed publicly. */
+  soloAccessCode?: string;
   /** Disable rate limiting only when explicitly requested in high-volume unit tests. */
   disableRateLimit?: boolean;
 }
@@ -127,6 +129,7 @@ export function createIcebergServer(options: CreateServerOptions = {}): IcebergS
     },
     dialogueService,
     approvalService,
+    soloAccessCode: options.soloAccessCode,
     trustProxy,
     disableRateLimit: options.disableRateLimit,
   });
@@ -324,10 +327,12 @@ async function main(): Promise<void> {
     if (isDefaultPath) {
       mkdirSync(dirname(dbPath), { recursive: true });
     }
+    const soloAccessCode = process.env.ICEBERG_SOLO_ACCESS_CODE?.trim() || undefined;
     const server = createIcebergServer({
       dbPath,
       publicBaseUrl,
       provider,
+      soloAccessCode,
       quotaConfig: {
         ...(globalDailyCap !== undefined ? { global_daily_cost_cap_usd: globalDailyCap } : {}),
         max_turn_cost_usd: maxTurnCostUsd,

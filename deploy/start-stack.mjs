@@ -126,11 +126,13 @@ async function main() {
     }
 
     const trustProxy = process.env.ICEBERG_TRUST_PROXY?.trim().toLowerCase() === 'true';
+    const soloAccessCode = process.env.ICEBERG_SOLO_ACCESS_CODE?.trim() || undefined;
 
     const iceberg = createIcebergServer({
       dbPath,
       publicBaseUrl,
       provider,
+      soloAccessCode,
       trustProxy,
       quotaConfig: {
         ...(globalDailyCap !== undefined ? { global_daily_cost_cap_usd: globalDailyCap } : {}),
@@ -144,6 +146,7 @@ async function main() {
       publicBaseUrl,
       dialogueService: iceberg.dialogueService,
       approvalService: iceberg.approvalService,
+      soloAccessCode,
       trustProxy,
     });
 

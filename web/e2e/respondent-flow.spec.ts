@@ -1045,4 +1045,65 @@ test.describe('Step 4a Respondent Web E2E Critical Paths & Security Invariants',
       '过期前阶段性核心诉求线索_EXP_B',
     );
   });
+
+  test('16. 自用深潜入口（免短链一键开始）+ B 集草稿 JSON 导出：点选示例议题 -> 对话 -> 提前收口 -> 隐藏核准回传 -> 本地下载草稿 JSON', async ({
+    page,
+  }) => {
+    await page.goto('/');
+    await expect(page.getByTestId('landing-view')).toBeVisible();
+    await expect(page.getByTestId('solo-entry-section')).toBeVisible();
+
+    // Click example topic chip -> fills topic input -> start solo session directly (no short link)
+    await page.getByTestId('solo-example-0').click();
+    await expect(page.getByTestId('solo-topic-input')).not.toHaveValue('');
+    await page.getByTestId('solo-start-button').click();
+
+    await expect(page.getByTestId('respondent-session-shell')).toBeVisible();
+    await expect(page.getByTestId('respondent-session-shell')).toHaveAttribute(
+      'data-flow-mode',
+      'solo',
+    );
+    // Solo mode hides initiator approval/sharing tab
+    await expect(page.getByTestId('tab-approval')).toHaveCount(0);
+
+    // Send 1 turn and escape directly to Self-Insight Card
+    await page.getByTestId('turn-input').fill('我想先理清自己到底想争取什么，而不是只抱怨。');
+    await page.getByTestId('send-turn-button').click();
+    await expect(page.getByTestId('candidate-chip').first()).toBeVisible();
+
+    await page.getByTestId('escape-button').click();
+    await expect(page.getByTestId('self-insight-card')).toBeVisible();
+    await expect(page.getByTestId('insight-proceed-approval')).toHaveCount(0);
+    await expect(page.getByTestId('b-draft-export-box')).toBeVisible();
+
+    // Verify local B-set draft JSON download contains dialogue & non-leaking TODO core_B
+    const downloadPromise = page.waitForEvent('download');
+    await page.getByTestId('export-b-draft-download').click();
+    const download = await downloadPromise;
+    expect(download.suggestedFilename()).toMatch(/^iceberg-b-draft-\d{4}-\d{2}-\d{2}\.json$/);
+
+    const stream = await download.createReadStream();
+    expect(stream).toBeTruthy();
+    const chunks: Buffer[] = [];
+    for await (const chunk of stream!) {
+      chunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk));
+    }
+    const exported = JSON.parse(Buffer.concat(chunks).toString('utf8')) as {
+      mode: string;
+      split: string;
+      provenance: { kind: string };
+      dialogue: Array<{ role: string; text: string }>;
+      ground_truth: { core_B: string[] };
+    };
+    expect(exported.mode).toBe('solo');
+    expect(exported.split).toBe('test');
+    expect(exported.provenance.kind).toBe('human_real');
+    expect(exported.dialogue.some((t) => t.role === 'user' && t.text.includes('想争取什么'))).toBe(true);
+    expect(exported.dialogue.every((t) => t.role === 'user' || t.role === 'agent')).toBe(true);
+    expect(exported.ground_truth.core_B[0]).toMatch(/^TODO:/);
+
+    await expect(page.getByTestId('export-b-draft-status')).toBeVisible();
+    await page.getByTestId('solo-new-session-button').click();
+    await expect(page.getByTestId('landing-view')).toBeVisible();
+  });
 });

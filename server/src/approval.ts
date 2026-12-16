@@ -22,7 +22,7 @@ import {
   type IcebergNode,
 } from '@iceberg/agent-core';
 import { generateResourceId, resolveHistoryEncryptionKey } from './crypto.js';
-import type { LoadedSessionContext, ServerDatabase } from './db.js';
+import { SOLO_SYSTEM_INITIATOR_ID, type LoadedSessionContext, type ServerDatabase } from './db.js';
 import { compileAndVerifyDelegatedBrief } from './delivery.js';
 import {
   DEFAULT_LEASE_TTL_SECONDS,
@@ -87,6 +87,7 @@ export type ApprovalSubmitOutcome =
   | { kind: 'expired'; reason: string; probe_id: string; initiator_id: string }
   | { kind: 'conflict_in_progress'; probe_id?: string; initiator_id?: string }
   | { kind: 'invalid_decision'; message: string; probe_id: string; initiator_id: string }
+  | { kind: 'solo_no_delivery'; probe_id: string; initiator_id: string }
   | { kind: 'consent_required'; message: string; probe_id: string; initiator_id: string }
   | { kind: 'workplace_double_confirm_required'; notice: string; probe_id: string; initiator_id: string }
   | {
@@ -505,6 +506,14 @@ export class SessionApprovalService {
         return {
           kind: 'not_found',
           reason: 'probe_not_active',
+          probe_id: ctx.probe_id,
+          initiator_id: ctx.initiator_id,
+        };
+      }
+
+      if (ctx.initiator_id === SOLO_SYSTEM_INITIATOR_ID) {
+        return {
+          kind: 'solo_no_delivery',
           probe_id: ctx.probe_id,
           initiator_id: ctx.initiator_id,
         };
