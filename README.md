@@ -107,7 +107,7 @@ GitHub Actions 工作流 `.github/workflows/build-android.yml` 在每次 `push`�
    - 因此从发起人工作台复制或二维码分享出的 `https://<host>/s/<token>` 受访端短链在手机上点击后会**由系统浏览器直接打开 Web 受访端**，**不会**自动唤起本 APK；
    - `/observer` 在任何入口下均永不进入 APK 可达路径；
    - 若未来需要支持点击 `https://` 短链直接唤起 APK（Android App Links），前置条件包括：确定正式生产域名、在该域名服务端托管签名指纹文件 `/.well-known/assetlinks.json`、为 `<intent-filter>` 开启 `android:autoVerify="true"`，并重新复核 Step 4a 一次性短链令牌零残留契约。
-2. **运行态（Warm）`/s/:token` 短链重入**：通过自定义 scheme 冷启动 `icebergprobe://app/s/:token` 已完整支持兑换与地址栏即时擦除；若 App 已处于受访端挂载态时收到新的 `/s/:token` 链接，为避免改动 `web/src/**` 或在未重挂载情况下把短链令牌滞留于 `location.href`，当前版本对运行态 `/s/:token` 不做静默覆盖（详见 `TASK_step5-report.md` `open_questions` #1；运行态 `icebergprobe://app/initiator/**` 已通过 `replaceState + popstate` 完整支持）。
+2. **运行态（Warm）`/s/:token` 短链重入**：通过自定义 scheme 冷启动 `icebergprobe://app/s/:token` 已完整支持兑换与地址栏即时擦除；若 App 已处于受访端挂载态时收到新的 `/s/:token` 链接，为避免改动 `web/src/**` 或在未重挂载情况下把短链令牌滞留于 `location.href`，当前版本对运行态 `/s/:token` 不做静默覆盖（详见 `docs/reports/TASK_step5-report.md` `open_questions` #1；运行态 `icebergprobe://app/initiator/**` 已通过 `replaceState + popstate` 完整支持）。
 3. **不支持纯离线 / 客户端直连 LLM（BYOK）模式**：遵循「前端与 APK 不持有 OpenRouter API Key」的安全基线，所有模型推理与护栏审计均在受控服务端完成；服务端 CLI 启动须显式注入 `ICEBERG_MAX_TURN_COST_USD` 与 `ICEBERG_MAX_TURN_TOKENS` 单轮硬上界环境变量。
 4. **观察者自查通道（`/observer`）不在 APK 内开放**：`/observer` 属于项目负责人开发自查用的非产品功能，在 Android 壳内冷启动、直接路由与运行态深链均会被静默重定向回受访端根路径 `/`。
 5. **单轮未核准感知日志不向发起端开放**：X-Ray 透视台仅展示已核准简报公开收敛信号与账户级用量汇总，不暴露受访者未核准的单轮防御姿态判别或护栏拦截原文。

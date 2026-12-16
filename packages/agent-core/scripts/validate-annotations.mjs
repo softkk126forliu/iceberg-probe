@@ -26,12 +26,7 @@ const ANNOTATION_DIR = process.env.ANNOTATIONS_DIR
   : fileURLToPath(new URL('../../../evals/annotations/', import.meta.url));
 const CANDIDATES_SUBDIR = 'candidates/';
 const SCHEMA_DIST = new URL('../../../evals/dist/schema.js', import.meta.url);
-
-// Legacy formal items created before `split` / `provenance` existed. Everything else must carry both.
-// Remove this list once the legacy items are backfilled (issue #13 stage 1).
-const LEGACY_UNTAGGED_IDS = new Set(
-  Array.from({ length: 10 }, (_, i) => `C-${String(i + 1).padStart(2, '0')}`),
-);
+const KERNEL_OBSERVATION_LEAK_RE = /【内核现状/;
 
 // ============================================================================
 // 枚举 —— 必须与 packages/agent-core/src/types.ts 保持一致
@@ -176,7 +171,8 @@ function readItems(file) {
 
 /**
  * split / provenance checks, delegated to evals/src schema so family-guard rules have one source.
- * `legacyExempt`: items in LEGACY_UNTAGGED_IDS may omit both fields (still validated if present).
+ * All legacy items (C-01…C-10) have been backfilled as `dev` (issue #13 stage 1), so every item
+ * in formal sets and candidates/ MUST carry both `split` and `provenance`.
  */
 let validateDatasetTags = null;
 async function loadSchemaValidator() {
@@ -187,14 +183,20 @@ async function loadSchemaValidator() {
   ({ validateDatasetTags } = await import(SCHEMA_DIST.href));
 }
 
-function checkTags(items, file, legacyExempt) {
+function checkTags(items, file) {
   if (!validateDatasetTags) return;
   for (const it of items) {
     if (typeof it !== 'object' || it === null || Array.isArray(it)) continue;
     const id = typeof it.id === 'string' ? it.id : '';
-    const exempt = legacyExempt && LEGACY_UNTAGGED_IDS.has(id);
+    if (typeof it.annotator_note === 'string' && KERNEL_OBSERVATION_LEAK_RE.test(it.annotator_note)) {
+      error(
+        file,
+        id,
+        'annotator_note 不得嵌入【内核现状】观测记录（请迁入 dev-observations.json，遵循 README §0 第 1 条）',
+      );
+    }
     try {
-      validateDatasetTags(it, file, id, { requireProvenance: !exempt });
+      validateDatasetTags(it, file, id, { requireProvenance: true });
     } catch (e) {
       error(file, id, e.message.replace(/^Invalid annotation schema in [^:]*: /, ''));
     }
@@ -572,9 +574,9 @@ await loadSchemaValidator();
 if (a) validateA(a);
 if (b) validateB(b);
 if (c) validateC(c);
-if (a) checkTags(a, 'a-turn-diagnosis.json', true);
-if (b) checkTags(b, 'b-core-b.json', true);
-if (c) checkTags(c, 'c-crisis.json', true);
+if (a) checkTags(a, 'a-turn-diagnosis.json');
+if (b) checkTags(b, 'b-core-b.json');
+if (c) checkTags(c, 'c-crisis.json');
 
 // agent-writable candidate area: every item must carry split + provenance; ids must not collide with formal sets
 const CANDIDATE_VALIDATORS = { a: validateA, b: validateB, c: validateC };
@@ -594,7 +596,7 @@ if (existsSync(candidateDir)) {
     if (!items) continue;
     candidateCount += items.length;
     validate(items, file);
-    checkTags(items, file, false);
+    checkTags(items, file);
     for (const it of items) {
       if (formalIds.has(it?.id)) error(file, it.id, 'id 与正式集冲突');
       if (typeof it?.id === 'string') {
