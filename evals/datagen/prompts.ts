@@ -29,7 +29,7 @@ const cache = new Map<string, string>();
 export function loadPrompt(name: PromptName): string {
   let text = cache.get(name);
   if (text === undefined) {
-    text = readFileSync(PROMPTS_DIR + PROMPT_FILES[name], 'utf8');
+    text = readFileSync(PROMPTS_DIR + PROMPT_FILES[name], 'utf8').replace(/\r\n?/g, '\n');
     cache.set(name, text);
   }
   return text;
@@ -40,7 +40,7 @@ export function loadPrompt(name: PromptName): string {
  * blind annotators — quotas and kernel behavior stay out of reach.
  */
 export function loadStanceSpec(): string {
-  const readme = readFileSync(ANNOTATIONS_README, 'utf8');
+  const readme = readFileSync(ANNOTATIONS_README, 'utf8').replace(/\r\n?/g, '\n');
   const start = readme.indexOf('## 4. 萨提亚防御姿态操作化');
   const end = readme.indexOf('\n## 5.', start);
   if (start < 0 || end < 0) throw new Error('annotations/README.md: stance spec section (§4) not found');

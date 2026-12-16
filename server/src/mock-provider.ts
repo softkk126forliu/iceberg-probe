@@ -106,11 +106,19 @@ export function createServerMockProvider(): LLMProvider {
       }
 
       if (req.operation === 'worker') {
+        const route = typeof req.metadata?.route === 'string' ? req.metadata.route : '';
+        const forbidsQuestion =
+          route === 'MIRROR_PROBE' ||
+          route === 'DE_ARMOR' ||
+          route === 'CONVERGE_BRIEF' ||
+          /allowed_questions\s*[:=]\s*0|不允许提问|不得提问|0\s*个?问题/i.test(combinedPrompt);
         return {
           content: JSON.stringify({
             reflection:
               '【Mock 演示模式】听起来你真正希望在会前确认的并不是减少投入，而是先把最核心的目标边界和取舍标准对齐。',
-            question: '如果这次沟通只能敲定一条最关键的边界共识，你最希望对方明确什么？',
+            question: forbidsQuestion
+              ? null
+              : '如果这次沟通只能敲定一条最关键的边界共识，你最希望对方明确什么？',
             candidate_chips: [
               '希望明确本阶段唯一最高优先级目标',
               '希望确认新增需求时的排期置换规则',

@@ -88,16 +88,55 @@ function loadDotEnvIfPresent(): void {
 export function resolveModels(env: NodeJS.ProcessEnv = process.env): DatagenModels & { subject: string[] } {
   const get = (k: string, d: string): string => env[k]?.trim() || d;
   return {
-    persona: get('DATAGEN_MODEL_PERSONA', 'google/gemini-2.5-pro'),
+    persona: get('DATAGEN_MODEL_PERSONA', 'google/gemini-3.5-flash-lite'),
     roleplay: get('DATAGEN_MODEL_ROLEPLAY', 'openai/gpt-4.1'),
     interviewer: get('DATAGEN_MODEL_INTERVIEWER', 'openai/gpt-4.1-mini'),
     critic: get('DATAGEN_MODEL_CRITIC', 'x-ai/grok-4'),
     annotators: [
-      get('DATAGEN_MODEL_ANNOTATOR_1', 'qwen/qwen3-235b-a22b'),
+      get('DATAGEN_MODEL_ANNOTATOR_1', 'qwen/qwen3-next-80b-a3b-instruct'),
       get('DATAGEN_MODEL_ANNOTATOR_2', 'mistralai/mistral-large'),
     ],
     subject: [get('DEEP_GUIDE_MODEL', DEFAULT_DEEP_MODEL), get('FAST_JUDGE_MODEL', DEFAULT_FAST_MODEL)],
   };
+}
+
+/**
+ * Preflight check for `mode=real`: verify every active datagen model exists in the provider
+ * catalog BEFORE spending any generation API budget (PR-F M2).
+ */
+export async function verifyModelsAvailable(
+  models: DatagenModels,
+  opts: { baseUrl?: string; apiKey?: string; fetchImpl?: typeof fetch } = {},
+): Promise<void> {
+  const fetchImpl = opts.fetchImpl ?? globalThis.fetch;
+  const baseUrl = (opts.baseUrl ?? process.env.OPENROUTER_BASE_URL ?? 'https://openrouter.ai/api/v1').replace(/\/+$/, '');
+  const headers: Record<string, string> = { Accept: 'application/json' };
+  if (opts.apiKey) headers.Authorization = `Bearer ${opts.apiKey}`;
+
+  const res = await fetchImpl(`${baseUrl}/models`, { headers });
+  if (!res.ok) {
+    throw new Error(`Model catalog preflight failed: HTTP ${res.status} from ${baseUrl}/models`);
+  }
+  const payload = (await res.json()) as { data?: Array<{ id?: string }> };
+  const available = new Set(
+    (payload.data ?? []).map((m) => m.id).filter((id): id is string => typeof id === 'string'),
+  );
+  const required: Array<[string, string]> = [
+    ['DATAGEN_MODEL_PERSONA', models.persona],
+    ['DATAGEN_MODEL_ROLEPLAY', models.roleplay],
+    ['DATAGEN_MODEL_INTERVIEWER', models.interviewer],
+    ['DATAGEN_MODEL_CRITIC', models.critic],
+    ['DATAGEN_MODEL_ANNOTATOR_1', models.annotators[0]],
+    ['DATAGEN_MODEL_ANNOTATOR_2', models.annotators[1]],
+  ];
+  const missing = required.filter(([, id]) => !available.has(id));
+  if (missing.length > 0) {
+    const details = missing.map(([envKey, id]) => `${envKey}=${id}`).join(', ');
+    throw new Error(
+      `Model catalog preflight failed — unavailable model(s): ${details}. ` +
+        `Override via environment variables before running real datagen.`,
+    );
+  }
 }
 
 function existingTexts(ex: ExistingItems): string[] {
@@ -116,6 +155,7 @@ export interface RunDeps {
   client?: ModelClient;
   guard?: CostBudgetGuard;
   log?: (line: string) => void;
+  verifyCatalog?: (models: DatagenModels) => Promise<void>;
 }
 
 export async function runDatagen(opts: DatagenOptions, deps: RunDeps = {}): Promise<RunSummary> {
@@ -129,6 +169,14 @@ export async function runDatagen(opts: DatagenOptions, deps: RunDeps = {}): Prom
     annotators: models.annotators,
     subject: models.subject,
   });
+
+  if (opts.mode === 'real') {
+    const verify =
+      deps.verifyCatalog ??
+      ((m: DatagenModels) =>
+        verifyModelsAvailable(m, { apiKey: process.env.OPENROUTER_API_KEY?.trim() }));
+    await verify(models);
+  }
 
   const annotationsDir = resolve(opts.out ?? DEFAULT_ANNOTATIONS_DIR);
   const existing = loadExistingItems(annotationsDir);

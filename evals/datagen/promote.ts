@@ -6,11 +6,13 @@
  *   npm run datagen:promote -- --ids B-013 --split test --confirm-test
  */
 
-import { existsSync, readFileSync, writeFileSync } from 'node:fs';
-import { join, resolve } from 'node:path';
+import { randomBytes } from 'node:crypto';
+import { existsSync, mkdirSync, readFileSync, renameSync, unlinkSync, writeFileSync } from 'node:fs';
+import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { validateCoreBAnnotations, validateCrisisAnnotations, validateTurnDiagnosisAnnotations } from '../schema.js';
-import { loadReviewRecord, saveReviewRecord } from './review.js';
+import { assertNoSymlinkEscape, resolveCandidatePath } from './fs-guard.js';
+import { loadReviewRecord } from './review.js';
 import type { ReviewRecord } from './types.js';
 
 const DEFAULT_ANNOTATIONS_DIR = fileURLToPath(new URL('../../annotations', import.meta.url));
@@ -29,6 +31,8 @@ export interface PromoteOptions {
   split: 'dev' | 'test';
   confirmTest?: boolean;
   now?: Date;
+  /** Optional test hook to override atomic rename during commit phase (for rollback testing). */
+  renameImpl?: (from: string, to: string) => void;
 }
 
 type Item = Record<string, any>;
@@ -109,12 +113,85 @@ export function promote(opts: PromoteOptions): ReviewRecord[] {
     removals.get(p.candPath)!.add(p.id);
     records.push(p.record);
   }
+  // Build complete atomic commit plan: formal sets + trimmed candidates + updated review sidecars (PR-F M4)
+  const commitPlan: Array<{ targetPath: string; content: string }> = [];
   for (const set of ['A', 'B', 'C'] as const) {
-    if (prepared.some((p) => p.record.set === set)) writeArray(join(opts.annotationsDir, FORMAL_FILE[set]), formal[set]);
+    if (prepared.some((p) => p.record.set === set)) {
+      commitPlan.push({
+        targetPath: join(opts.annotationsDir, FORMAL_FILE[set]),
+        content: JSON.stringify(formal[set], null, 2) + '\n',
+      });
+    }
   }
-  for (const [path, gone] of removals) writeArray(path, readArray(path).filter((it) => !gone.has(it.id)));
-  for (const r of records) saveReviewRecord(opts.annotationsDir, { ...r, promoted: { split: opts.split, at: now.toISOString() } });
-  return records;
+  const candRoot = resolve(opts.annotationsDir, 'candidates');
+  for (const [path, gone] of removals) {
+    assertNoSymlinkEscape(candRoot, path);
+    const remaining = readArray(path).filter((it) => !gone.has(it.id));
+    commitPlan.push({
+      targetPath: path,
+      content: JSON.stringify(remaining, null, 2) + '\n',
+    });
+  }
+  const updatedRecords: ReviewRecord[] = records.map((r) => ({
+    ...r,
+    promoted: { split: opts.split, at: now.toISOString() },
+  }));
+  for (const rec of updatedRecords) {
+    const reviewPath = resolveCandidatePath(opts.annotationsDir, `_review/${rec.id}.json`);
+    assertNoSymlinkEscape(candRoot, reviewPath);
+    commitPlan.push({
+      targetPath: reviewPath,
+      content: JSON.stringify(rec, null, 2) + '\n',
+    });
+  }
+
+  // Stage all new contents to temp files & snapshot originals before mutating any target path
+  const nonce = `${process.pid}-${randomBytes(6).toString('hex')}`;
+  const staged: Array<{ targetPath: string; tmpPath: string; original: Buffer | null }> = [];
+  const doRename = opts.renameImpl ?? renameSync;
+  const committed: Array<{ targetPath: string; original: Buffer | null }> = [];
+
+  try {
+    for (let i = 0; i < commitPlan.length; i += 1) {
+      const entry = commitPlan[i]!;
+      mkdirSync(dirname(entry.targetPath), { recursive: true });
+      const original = existsSync(entry.targetPath) ? readFileSync(entry.targetPath) : null;
+      const tmpPath = join(dirname(entry.targetPath), `.promote-tmp-${nonce}-${i}`);
+      writeFileSync(tmpPath, entry.content, { encoding: 'utf8', flag: 'wx' });
+      staged.push({ targetPath: entry.targetPath, tmpPath, original });
+    }
+
+    for (const step of staged) {
+      doRename(step.tmpPath, step.targetPath);
+      committed.push({ targetPath: step.targetPath, original: step.original });
+    }
+  } catch (err) {
+    // Roll back every already-committed file from snapshot and clean up all temp files
+    for (let i = committed.length - 1; i >= 0; i -= 1) {
+      const prev = committed[i]!;
+      try {
+        if (prev.original === null) {
+          if (existsSync(prev.targetPath)) unlinkSync(prev.targetPath);
+        } else {
+          const restoreTmp = join(dirname(prev.targetPath), `.promote-rollback-${nonce}-${i}`);
+          writeFileSync(restoreTmp, prev.original);
+          renameSync(restoreTmp, prev.targetPath);
+        }
+      } catch {
+        // best-effort rollback
+      }
+    }
+    for (const step of staged) {
+      try {
+        if (existsSync(step.tmpPath)) unlinkSync(step.tmpPath);
+      } catch {
+        // best-effort cleanup
+      }
+    }
+    throw err;
+  }
+
+  return updatedRecords;
 }
 
 function main(): void {
