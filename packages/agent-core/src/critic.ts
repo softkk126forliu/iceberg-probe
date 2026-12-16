@@ -134,7 +134,7 @@ export async function runCritic(
       operation: 'critic',
       temperature: 0,
       json_mode: true,
-      max_tokens: 280,
+      max_tokens: 512,
       timeout_ms: policy.timeout_ms ?? DEFAULT_CRITIC_POLICY.timeout_ms,
       metadata: { route: route.node },
       messages: [

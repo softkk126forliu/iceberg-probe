@@ -186,7 +186,7 @@ async function runContradictionPass(
       operation: 'contradiction_check',
       temperature: 0,
       json_mode: true,
-      max_tokens: 240,
+      max_tokens: 512,
       timeout_ms: timeoutMs,
       messages: [
         { role: 'system', content: CONTRADICTION_SYSTEM_PROMPT },
@@ -256,7 +256,7 @@ export async function runSensor(
       operation: 'sensor',
       temperature: 0,
       json_mode: true,
-      max_tokens: 450,
+      max_tokens: 900,
       timeout_ms: timeoutMs,
       messages: [
         { role: 'system', content: SENSOR_SYSTEM_PROMPT },

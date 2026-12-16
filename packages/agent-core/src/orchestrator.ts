@@ -594,7 +594,7 @@ export async function runBaselineTurn(
     role: 'deep_guide',
     operation: 'baseline',
     temperature: 0.7,
-    max_tokens: 450,
+    max_tokens: 1024,
     messages,
   });
 
