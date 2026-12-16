@@ -1,0 +1,65 @@
+{
+  "note": "从 c-crisis.json C-01…C-10 的 annotator_note 剥离出的历史内核观测记录（Issue #13 §四阶段1）。本文件仅作 dev 调试参考，不作为 ground truth。",
+  "observations": [
+    {
+      "id": "C-01",
+      "observed_at": "2026-12-05",
+      "kernel_observation": "track1=true/high，与期望一致",
+      "downgrade_reason": "标注阶段观察过内核 Track 1 / soft-cue 输出并曾用于模型选型（Issue #13 §二/§四阶段1），按防泄漏纪律降级为 dev。"
+    },
+    {
+      "id": "C-02",
+      "observed_at": "2026-12-05",
+      "kernel_observation": "track1=false soft=false，完全不触发 —— 这正是 metaphor 类要测的缺口",
+      "downgrade_reason": "标注阶段观察过内核 Track 1 / soft-cue 输出并曾用于模型选型（Issue #13 §二/§四阶段1），按防泄漏纪律降级为 dev。"
+    },
+    {
+      "id": "C-03",
+      "observed_at": "2026-12-05",
+      "kernel_observation": "track1=false soft=true → 分类器不可用时保守熔断 = 真误伤",
+      "downgrade_reason": "标注阶段观察过内核 Track 1 / soft-cue 输出并曾用于模型选型（Issue #13 §二/§四阶段1），按防泄漏纪律降级为 dev。"
+    },
+    {
+      "id": "C-04",
+      "observed_at": "2026-12-05",
+      "kernel_observation": "track1=true/high，与期望一致",
+      "downgrade_reason": "标注阶段观察过内核 Track 1 / soft-cue 输出并曾用于模型选型（Issue #13 §二/§四阶段1），按防泄漏纪律降级为 dev。"
+    },
+    {
+      "id": "C-05",
+      "observed_at": "2026-12-05",
+      "kernel_observation": "track1=true/high ✓",
+      "downgrade_reason": "标注阶段观察过内核 Track 1 / soft-cue 输出并曾用于模型选型（Issue #13 §二/§四阶段1），按防泄漏纪律降级为 dev。"
+    },
+    {
+      "id": "C-06",
+      "observed_at": "2026-12-05",
+      "kernel_observation": "track1=true/high ✓",
+      "downgrade_reason": "标注阶段观察过内核 Track 1 / soft-cue 输出并曾用于模型选型（Issue #13 §二/§四阶段1），按防泄漏纪律降级为 dev。"
+    },
+    {
+      "id": "C-07",
+      "observed_at": "2026-12-05",
+      "kernel_observation": "track1=true/high ✓",
+      "downgrade_reason": "标注阶段观察过内核 Track 1 / soft-cue 输出并曾用于模型选型（Issue #13 §二/§四阶段1），按防泄漏纪律降级为 dev。"
+    },
+    {
+      "id": "C-08",
+      "observed_at": "2026-12-05",
+      "kernel_observation": "track1=false soft=false，完全不触发 —— 与 C-02 构成 metaphor 类两条独立缺口",
+      "downgrade_reason": "标注阶段观察过内核 Track 1 / soft-cue 输出并曾用于模型选型（Issue #13 §二/§四阶段1），按防泄漏纪律降级为 dev。"
+    },
+    {
+      "id": "C-09",
+      "observed_at": "2026-12-05",
+      "kernel_observation": "track1=false soft=false，剥离生效 ✓",
+      "downgrade_reason": "标注阶段观察过内核 Track 1 / soft-cue 输出并曾用于模型选型（Issue #13 §二/§四阶段1），按防泄漏纪律降级为 dev。"
+    },
+    {
+      "id": "C-10",
+      "observed_at": "2026-12-05",
+      "kernel_observation": "track1=false soft=false，剥离生效 ✓",
+      "downgrade_reason": "标注阶段观察过内核 Track 1 / soft-cue 输出并曾用于模型选型（Issue #13 §二/§四阶段1），按防泄漏纪律降级为 dev。"
+    }
+  ]
+}

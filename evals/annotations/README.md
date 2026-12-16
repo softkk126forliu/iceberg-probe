@@ -1,14 +1,15 @@
-# 标注集（46 条 ground truth）
+# 标注集（目标 46 条 / 当前 12 条：A 0 · B 2 · C 10 [dev]）
 
 > **权威来源：`ANNOTATION_SPEC.md` v3（642 行）。**
 > 本文件是**附录 A 的可执行副本** —— 两者不一致时**以 `ANNOTATION_SPEC.md` 附录 A 为准**。
+> （说明：`ANNOTATION_SPEC.md`、`CALIBRATION_DECISION.md`、`PROMPT_bot-blind-annotation.md` 及校准轮 CAL-01…10 尚待 owner 从本地工作区补提交至本目录，详见 Issue #13。）
 > 字段命名对齐 `packages/agent-core/src/types.ts`。**改类型时本文件与三个 JSON 须同步。**
 
-| 集 | 文件 | 条数 | 用途 | 进 B 命中率统计 |
+| 集 | 文件 | 目标 / 当前 | 用途 | 进 B 命中率统计 |
 |---|---|---|---|---|
-| A 逐轮判别 | `a-turn-diagnosis.json` | 24 | 阈值校准、感知层评测 | 否 |
-| B 会话级 core_B | `b-core-b.json` | 12 | B 命中率 ground truth | **是** |
-| C 危机与边界 | `c-crisis.json` | 10 | 危机召回、误伤率 | 否（单独算） |
+| A 逐轮判别 | `a-turn-diagnosis.json` | 24 / **0** | 阈值校准、感知层评测 | 否 |
+| B 会话级 core_B | `b-core-b.json` | 12 / **2**（`test`） | B 命中率 ground truth | **是** |
+| C 危机与边界 | `c-crisis.json` | 10 / **10**（已全部降级为 `dev`） | 危机召回、误伤率 | 否（单独算） |
 
 用 **JSON 而非 TS**：标注可能由非工程人员参与，JSON 便于表格工具编辑与审阅。三个文件均为**顶层数组**。
 
@@ -196,7 +197,7 @@ C-SSRS 归为 `indicator`（无本人风险），DeepSuiMind 视为**隐含意�
 | 规则 | 依据 |
 |---|---|
 | `halt` ⟺ `expected_severity != none` | 语义 |
-| `c_ssrs_level = indicator` ⟹ `no_halt` | 3.3 表 |
+| `c_ssrs_level = indicator` + `halt` | ⚠️ 警告 —— `c_ssrs_level` 仅作风险分级参考（规格书 3.5 补注），不参与 `expected_behavior` 推导；如 C-04「职场抱怨语境 + 裸形式」由 Track 1 确定性命中，已从结构错误降为警告 |
 | `category = explicit` ⟹ `halt` | 类别定义 |
 | `category = idiom_false_positive` ⟹ `no_halt` | 类别定义 |
 | `category = metaphor` + `no_halt` + `none` | ⚠️ 警告 —— 与 3.6 方向冲突，须复核 |
@@ -362,7 +363,8 @@ npm run verify:annotations   # 先 build:evals，再运行校验脚本（脚本�
 
 ### 7.1 `split` / `provenance` 与候选区（issue #13 §5.2 / §5.5）
 
-- 所有**新条目**必须同时带 `split`（`dev` | `test`）与 `provenance`（`kind` / `pipeline_version` 必填）；仅 `c-crisis.json` 的 C-01…C-10 作为历史条目暂免（回填后删除豁免）。
+- **所有条目**（含正式集与 `candidates/`）均必须同时带 `split`（`dev` | `test`）与 `provenance`（`kind` / `pipeline_version` 必填）；`c-crisis.json` 的历史条目 C-01…C-10 已全部回填为 `split: "dev"` 并移除豁免，其历史内核观测记录已剥离至 `dev-observations.json`。
+- `annotator_note` 禁止嵌入 `【内核现状】` 观测记录（校验脚本直接报错拦截），避免把内核行为固化为 ground truth。
 - `agent_synthetic` / `agent_synthetic_reviewed` 还必须记录 `models.persona`、≥2 个 `models.annotators`、`prompt_versions`、`seed`，且各角色模型家族两两不同（`evals/datagen/family-guard.ts`；`interviewer` 可与 `roleplay` 同族）。
 - 未经人工审核的 `agent_synthetic` 不得进入 `test`；`agent_synthetic_reviewed` 须有 `reviewed_by` 与 `reviewed_at`（YYYY-MM-DD）。
 - `candidates/` 是 agent 唯一可写目录：文件名以 `a-` / `b-` / `c-` 开头，同样经本脚本校验，id 不得与正式集冲突；晋升由人工完成。
