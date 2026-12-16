@@ -88,12 +88,17 @@ test('PR-D #10: processTurn heartbeats active lease during slow LLM calls and cl
       async complete(req) {
         observedTimeouts.push(req.timeout_ms);
         if (req.operation === 'crisis_classifier') {
-          await new Promise((r) => setTimeout(r, 90));
-          const leaseRow = db
+          const beforeRow = db
             .getTestOnlyRawHandle()
             .prepare('SELECT expires_at FROM session_turn_leases WHERE session_id = ?')
             .get(redeemed.response.session_id) as { expires_at: string } | undefined;
-          if (leaseRow) observedExpires.push(leaseRow.expires_at);
+          if (beforeRow) observedExpires.push(beforeRow.expires_at);
+          await new Promise((r) => setTimeout(r, 90));
+          const afterRow = db
+            .getTestOnlyRawHandle()
+            .prepare('SELECT expires_at FROM session_turn_leases WHERE session_id = ?')
+            .get(redeemed.response.session_id) as { expires_at: string } | undefined;
+          if (afterRow) observedExpires.push(afterRow.expires_at);
           return {
             content: JSON.stringify({ crisis: false, severity: 'none', signals: [] }),
             model: 'mock/fast-judge',
