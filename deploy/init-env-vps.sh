@@ -28,7 +28,7 @@ fi
 
 openrouter_key=""
 fast_model="deepseek/deepseek-v3.2"
-deep_model="anthropic/claude-sonnet-4"
+deep_model="anthropic/claude-haiku-4.5"
 
 if [[ -f "${SOURCE_ENV}" ]]; then
   k="$(grep -E '^OPENROUTER_API_KEY=' "${SOURCE_ENV}" | tail -n 1 | cut -d= -f2- | tr -d '\r' || true)"

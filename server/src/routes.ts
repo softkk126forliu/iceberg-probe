@@ -104,15 +104,28 @@ interface RequestContext {
 function extractContext(req: IncomingMessage, trustProxy: boolean): RequestContext {
   let sourceIp = req.socket.remoteAddress || 'unknown';
   if (trustProxy) {
-    const forwarded = req.headers['x-forwarded-for'];
-    const firstForwarded =
-      typeof forwarded === 'string'
-        ? forwarded.split(',')[0]?.trim()
-        : Array.isArray(forwarded)
-          ? forwarded[0]?.split(',')[0]?.trim()
+    // Prefer proxy-overwritten dedicated header (e.g. Caddy `header_up X-Iceberg-Client-IP {remote_host}`)
+    // so spoofed client X-Forwarded-For values cannot bypass per-IP rate limiting.
+    const dedicatedRaw = req.headers['x-iceberg-client-ip'];
+    const dedicatedIp =
+      typeof dedicatedRaw === 'string'
+        ? dedicatedRaw.trim()
+        : Array.isArray(dedicatedRaw)
+          ? dedicatedRaw[0]?.trim()
           : undefined;
-    if (firstForwarded) {
-      sourceIp = firstForwarded;
+    if (dedicatedIp) {
+      sourceIp = dedicatedIp;
+    } else {
+      const forwarded = req.headers['x-forwarded-for'];
+      const firstForwarded =
+        typeof forwarded === 'string'
+          ? forwarded.split(',')[0]?.trim()
+          : Array.isArray(forwarded)
+            ? forwarded[0]?.split(',')[0]?.trim()
+            : undefined;
+      if (firstForwarded) {
+        sourceIp = firstForwarded;
+      }
     }
   }
   const uaRaw = req.headers['user-agent'];

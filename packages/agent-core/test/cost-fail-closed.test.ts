@@ -7,15 +7,23 @@ import {
   UnknownModelPricingError,
   assertKnownModelPricing,
   estimateCostUsd,
+  getModelFamily,
+  hasIndependentDualModels,
   hasKnownModelPricing,
   parseModelPricingOverride,
 } from '../src/index.js';
 
-test('PR-B #4: default fast & deep models both have registered pricing', () => {
+test('PR-B #4 & PR-E H3: default fast & deep models have registered pricing and independent model families', () => {
   assert.equal(hasKnownModelPricing(DEFAULT_FAST_MODEL), true);
   assert.equal(hasKnownModelPricing(DEFAULT_DEEP_MODEL), true);
   assert.doesNotThrow(() => assertKnownModelPricing(DEFAULT_FAST_MODEL));
   assert.doesNotThrow(() => assertKnownModelPricing(DEFAULT_DEEP_MODEL));
+  assert.equal(hasIndependentDualModels(DEFAULT_FAST_MODEL, DEFAULT_DEEP_MODEL), true);
+  assert.notEqual(getModelFamily(DEFAULT_FAST_MODEL), getModelFamily(DEFAULT_DEEP_MODEL));
+  assert.equal(
+    hasIndependentDualModels('deepseek/deepseek-v3.2', 'deepseek/deepseek-v4-flash'),
+    false,
+  );
 });
 
 test('PR-B #4: OpenRouterProvider strict_pricing fails closed on unpriced fast or deep models', () => {
