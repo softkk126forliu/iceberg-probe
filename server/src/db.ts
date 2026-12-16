@@ -2544,6 +2544,23 @@ export class ServerDatabase {
   }
 
   /**
+   * Heartbeat-renew an active multi-instance session turn lease (PR-D #10).
+   * Returns true if the lease is still owned by `leaseOwner` and was extended.
+   */
+  renewSessionLease(sessionId: string, leaseOwner: string, ttlSeconds: number): boolean {
+    const now = this.nowIso();
+    const nextExpiresAt = addSecondsIso(now, Math.max(5, ttlSeconds));
+    const res = this.db
+      .prepare(
+        `UPDATE session_turn_leases
+            SET expires_at = ?
+          WHERE session_id = ? AND lease_owner = ?`,
+      )
+      .run(nextExpiresAt, sessionId, leaseOwner);
+    return Number(res.changes) === 1;
+  }
+
+  /**
    * Atomically reserve global daily cost & token budget BEFORE calling the LLM provider (#3).
    * Prevents cross-session & cross-instance concurrent bursts from exceeding the daily cap.
    */
@@ -2672,6 +2689,22 @@ export class ServerDatabase {
           WHERE id = ? AND status = 'active'`,
       )
       .run(now, reservationId);
+  }
+
+  /**
+   * Heartbeat-extend an active in-flight global budget reservation alongside lease renewal (PR-D #10).
+   */
+  renewGlobalBudgetReservation(reservationId: string, ttlSeconds: number): boolean {
+    const now = this.nowIso();
+    const nextExpiresAt = addSecondsIso(now, Math.max(5, ttlSeconds));
+    const res = this.db
+      .prepare(
+        `UPDATE global_budget_reservations
+            SET expires_at = ?, updated_at = ?
+          WHERE id = ? AND status = 'active'`,
+      )
+      .run(nextExpiresAt, now, reservationId);
+    return Number(res.changes) === 1;
   }
 
   /**

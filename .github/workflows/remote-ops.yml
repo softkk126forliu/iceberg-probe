@@ -96,10 +96,10 @@ jobs:
 
           node -e '
             const turn = JSON.parse(process.argv[1]);
-            if (typeof turn.turn_count !== "number" || turn.turn_count < 1) {
+            if (typeof turn.turn_number !== "number" || turn.turn_number < 1) {
               throw new Error("Unexpected turn payload: " + process.argv[1]);
             }
-            console.log("Docker end-to-end smoke verified: turn_count=" + turn.turn_count);
+            console.log("Docker end-to-end smoke verified: turn_number=" + turn.turn_number);
           ' "${TURN_JSON}"
 
   cloud-evals:
