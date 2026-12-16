@@ -143,9 +143,23 @@ test('PR-B #3: createServerMockProvider completes full probe -> redeem -> turn f
       body: JSON.stringify({ text: '我想先把这一季度的核心优先级对齐清楚' }),
     });
     assert.equal(turnRes.status, 200);
-    const turnBody = (await turnRes.json()) as { turn_number: number; reply_text: string };
+    const turnBody = (await turnRes.json()) as {
+      turn_number: number;
+      reply_text: string;
+      service_degraded: boolean;
+      candidate_chips: string[];
+    };
     assert.equal(turnBody.turn_number, 1);
     assert.ok(turnBody.reply_text.length > 0);
+    assert.equal(
+      turnBody.service_degraded,
+      false,
+      'First Mock turn must satisfy route allowed_questions=0 without degrading to fallback template',
+    );
+    assert.ok(
+      Array.isArray(turnBody.candidate_chips) && turnBody.candidate_chips.length > 0,
+      'Non-degraded Mock turn must return non-empty candidate_chips',
+    );
   } finally {
     await srv.close();
   }

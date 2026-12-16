@@ -99,6 +99,12 @@ jobs:
             if (typeof turn.turn_number !== "number" || turn.turn_number < 1) {
               throw new Error("Unexpected turn payload: " + process.argv[1]);
             }
+            if (turn.service_degraded !== false) {
+              throw new Error("Mock turn unexpectedly degraded: " + process.argv[1]);
+            }
+            if (!Array.isArray(turn.candidate_chips) || turn.candidate_chips.length === 0) {
+              throw new Error("Mock turn returned empty candidate_chips: " + process.argv[1]);
+            }
             console.log("Docker end-to-end smoke verified: turn_number=" + turn.turn_number);
           ' "${TURN_JSON}"
 

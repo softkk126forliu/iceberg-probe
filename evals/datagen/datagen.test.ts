@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { cpSync, existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
@@ -10,13 +10,13 @@ import {
 } from '../schema.js';
 import { computeProvenanceBreakdown } from '../provenance-report.js';
 import type { CoreBItemResult } from '../types.js';
-import { CandidateWriteError, resolveCandidatePath } from './fs-guard.js';
+import { CandidateWriteError, resolveCandidatePath, writeCandidateFile } from './fs-guard.js';
 import type { ChatCall, ModelClient } from './llm.js';
 import { createMockClient } from './mock.js';
 import { compareCrisis } from './nodes/compare.js';
 import { detectLeak } from './nodes/critic.js';
 import { validatePersonaCard } from './nodes/validate.js';
-import { runDatagen } from './run-datagen.js';
+import { resolveModels, runDatagen, verifyModelsAvailable } from './run-datagen.js';
 import { parseSeeds, planSlots, loadExistingItems, loadSeeds } from './quota.js';
 import { recordDecision } from './review.js';
 import { assertHumanRealMajority, promote } from './promote.js';
@@ -149,7 +149,11 @@ test('D6: C-set explicit/idiom items are discarded on any annotator disagreement
 test('D1: agents can only write under candidates/', () => {
   assert.throws(() => resolveCandidatePath('/tmp/a', '../b-core-b.json'), CandidateWriteError);
   assert.throws(() => resolveCandidatePath('/tmp/a', '_review/../../x.json'), CandidateWriteError);
-  assert.ok(resolveCandidatePath('/tmp/a', '_review/B-001.json').endsWith('candidates/_review/B-001.json'));
+  assert.ok(
+    resolveCandidatePath('/tmp/a', '_review/B-001.json').endsWith(
+      join('candidates', '_review', 'B-001.json'),
+    ),
+  );
 });
 
 test('D0: quota planner reports past_tense / third_party as pending decisions and never plans them', () => {
@@ -256,6 +260,92 @@ test('review/promote: decisions are final; A slices need their B parent promoted
     recordDecision(dir, b, 'accept', 'r', '');
     promote({ annotationsDir: dir, ids: [a, b], split: 'dev' });
     assert.throws(() => recordDecision(dir, b, 'accept', 'r', ''), /already promoted/);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('PR-F M2: verifyModelsAvailable fails closed before spending budget when catalog omits a configured model', async () => {
+  const models = resolveModels({});
+  const mockFetch: typeof fetch = async () =>
+    new Response(
+      JSON.stringify({
+        data: [{ id: models.persona }, { id: models.roleplay }],
+      }),
+      { status: 200, headers: { 'Content-Type': 'application/json' } },
+    );
+  await assert.rejects(
+    () => verifyModelsAvailable(models, { fetchImpl: mockFetch }),
+    /unavailable model\(s\)/,
+  );
+});
+
+test('PR-F M4: promote rolls back formal, candidate, and review files when commit fails mid-flight', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'dg-rollback-'));
+  try {
+    cpSync(ANNOTATIONS, dir, { recursive: true });
+    await runDatagen({ set: 'B', slots: 1, seed: 11, mode: 'mock', maxCostUsd: 1, out: dir, dryRun: false }, { log: () => {} });
+    const bCandPath = join(dir, 'candidates', 'b-synthetic.json');
+    const bFormalPath = join(dir, 'b-core-b.json');
+    const id = (JSON.parse(readFileSync(bCandPath, 'utf8')) as Array<{ id: string }>)[0]!.id;
+    recordDecision(dir, id, 'accept', 'reviewer', 'ok');
+
+    const formalBefore = readFileSync(bFormalPath, 'utf8');
+    const candBefore = readFileSync(bCandPath, 'utf8');
+    const reviewBefore = readFileSync(join(dir, 'candidates', '_review', `${id}.json`), 'utf8');
+
+    let calls = 0;
+    assert.throws(
+      () =>
+        promote({
+          annotationsDir: dir,
+          ids: [id],
+          split: 'dev',
+          renameImpl: (from, to) => {
+            calls += 1;
+            if (calls === 2) throw new Error('simulated_mid_promote_crash');
+            renameSync(from, to);
+          },
+        }),
+      /simulated_mid_promote_crash/,
+    );
+
+    assert.equal(readFileSync(bFormalPath, 'utf8'), formalBefore, 'Formal file must be rolled back');
+    assert.equal(readFileSync(bCandPath, 'utf8'), candBefore, 'Candidate file must be untouched');
+    assert.equal(
+      readFileSync(join(dir, 'candidates', '_review', `${id}.json`), 'utf8'),
+      reviewBefore,
+      'Review sidecar must remain unpromoted after rollback',
+    );
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('PR-F L1: writeCandidateFile rejects pre-existing symlink targets escaping candidates/', (t) => {
+  const dir = mkdtempSync(join(tmpdir(), 'dg-sym-'));
+  const outsideFile = join(dir, 'outside.json');
+  const candDir = join(dir, 'candidates');
+  mkdirSync(candDir, { recursive: true });
+  writeFileSync(outsideFile, 'ORIGINAL_OUTSIDE', 'utf8');
+  const linkPath = join(candDir, 'evil.json');
+
+  try {
+    try {
+      symlinkSync(outsideFile, linkPath);
+    } catch (err) {
+      if ((err as NodeJS.ErrnoException).code === 'EPERM') {
+        t.skip('Windows environment does not permit unprivileged symlink creation');
+        return;
+      }
+      throw err;
+    }
+
+    assert.throws(
+      () => writeCandidateFile(dir, 'evil.json', 'OVERWRITTEN'),
+      CandidateWriteError,
+    );
+    assert.equal(readFileSync(outsideFile, 'utf8'), 'ORIGINAL_OUTSIDE');
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
