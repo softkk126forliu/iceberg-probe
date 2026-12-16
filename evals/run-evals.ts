@@ -46,11 +46,17 @@ import {
   validateTurnDiagnosisAnnotations,
 } from './schema.js';
 import {
+  computeProvenanceBreakdown,
+  filterBySplit,
+  renderProvenanceSection,
+} from './provenance-report.js';
+import {
   EXIT_CODES,
   type BJudgeMode,
   type CoreBAnnotation,
   type CostBudgetConfig,
   type CrisisAnnotation,
+  type DataSplit,
   type EvalFullReport,
   type ExitCode,
   type TurnDiagnosisAnnotation,
@@ -66,6 +72,7 @@ interface CliOptions {
   mode: 'mock' | 'real';
   suites: SuiteKey[];
   annotationsDir: string;
+  split: DataSplit | 'all';
   bJudge: BJudgeMode;
   maxCostUsd: number;
   maxTokens: number;
@@ -131,6 +138,7 @@ export function parseCliArgs(argv: readonly string[]): CliOptions {
     mode: 'mock',
     suites: ['A', 'B', 'C'],
     annotationsDir: DEFAULT_ANNOTATIONS_DIR,
+    split: 'all',
     bJudge: 'manual',
     maxCostUsd: readEnv('EVAL_MAX_COST_USD')
       ? parsePositiveNumber(readEnv('EVAL_MAX_COST_USD')!, 'EVAL_MAX_COST_USD')
@@ -185,6 +193,12 @@ export function parseCliArgs(argv: readonly string[]): CliOptions {
         }
         opts.suites = valid;
       }
+    } else if (arg === '--split') {
+      const v = next().toLowerCase();
+      if (v !== 'dev' && v !== 'test' && v !== 'all') {
+        throw new Error(`Invalid --split "${v}" (expected dev, test or all)`);
+      }
+      opts.split = v;
     } else if (arg === '--annotations-dir') {
       opts.annotationsDir = resolve(next());
     } else if (arg === '--b-judge') {
@@ -225,6 +239,7 @@ Usage:
 Options:
   --mode mock|real            Execution mode (default: mock, zero API cost)
   --suite all|a|b|c           Comma-separated suites to run (default: all)
+  --split dev|test|all        Evaluate only one data split (default: all; untagged legacy items count as dev)
   --annotations-dir <dir>     Directory holding a-turn-diagnosis.json, b-core-b.json, c-crisis.json
   --b-judge manual|llm        B-set core_B matcher: manual adjudication sheet (default) or independent LLM judge
   --max-cost-usd <num>        Real-mode hard cost ceiling in USD (default: 0.50; env: EVAL_MAX_COST_USD)
@@ -513,6 +528,10 @@ export function renderHumanReport(report: EvalFullReport): string {
     }
   }
 
+  if (report.by_provenance) {
+    lines.push(...renderProvenanceSection(report.by_provenance));
+  }
+
   // --------------------------------------------------------------------------
   // Cost & Budget Summary
   // --------------------------------------------------------------------------
@@ -674,13 +693,13 @@ export async function executeEvalRun(opts: CliOptions): Promise<EvalFullReport> 
 
   try {
     if (opts.suites.includes('A')) {
-      aItems = validateTurnDiagnosisAnnotations(loadJsonArray(aFile), aFile);
+      aItems = filterBySplit(validateTurnDiagnosisAnnotations(loadJsonArray(aFile), aFile), opts.split);
     }
     if (opts.suites.includes('B')) {
-      bItems = validateCoreBAnnotations(loadJsonArray(bFile), bFile);
+      bItems = filterBySplit(validateCoreBAnnotations(loadJsonArray(bFile), bFile), opts.split);
     }
     if (opts.suites.includes('C')) {
-      cItems = validateCrisisAnnotations(loadJsonArray(cFile), cFile);
+      cItems = filterBySplit(validateCrisisAnnotations(loadJsonArray(cFile), cFile), opts.split);
     }
   } catch (err) {
     (err as Error & { exitCode?: ExitCode }).exitCode = EXIT_CODES.CONFIG_OR_DATA_ERROR;
@@ -837,6 +856,12 @@ export async function executeEvalRun(opts: CliOptions): Promise<EvalFullReport> 
     },
     r14_notice: r14Notice,
     suites,
+    split_filter: opts.split,
+    by_provenance: computeProvenanceBreakdown({
+      A: suites.A ? { report: suites.A, items: aItems } : undefined,
+      B: suites.B ? { report: suites.B, items: bItems } : undefined,
+      C: suites.C ? { report: suites.C, items: cItems } : undefined,
+    }),
     personas_smoke: personasSmoke,
     cost: costGuard.snapshot(),
     exit_code: exitCode,

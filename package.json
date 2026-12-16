@@ -27,10 +27,14 @@
     "test:web": "npm test --workspace=@iceberg/web",
     "test:app": "npm test --workspace=@iceberg/app",
     "test:e2e": "npm run build && node app/scripts/sync-web.mjs && playwright test",
-    "test:evals": "npm run build && npm run build:evals && node --test evals/dist/*.test.js",
+    "test:evals": "npm run build && npm run build:evals && node --test evals/dist/*.test.js evals/dist/datagen/*.test.js",
     "sync:web": "npm run build:web && node app/scripts/sync-web.mjs",
+    "datagen": "npm run build && npm run build:evals && node evals/dist/datagen/run-datagen.js",
+    "datagen:review": "npm run build:evals && node evals/dist/datagen/review.js",
+    "datagen:promote": "npm run build:evals && node evals/dist/datagen/promote.js",
+    "verify:annotations": "npm run build:evals && node packages/agent-core/scripts/validate-annotations.mjs",
     "verify:manifest": "node app/scripts/verify-android-manifest.mjs",
-    "verify": "npm run typecheck && npm test && npm run test:evals && npm run build:web && node app/scripts/sync-web.mjs && node app/scripts/sync-web.mjs --verify && node app/scripts/verify-android-manifest.mjs",
+    "verify": "npm run typecheck && npm test && npm run test:evals && node packages/agent-core/scripts/validate-annotations.mjs && npm run build:web && node app/scripts/sync-web.mjs && node app/scripts/sync-web.mjs --verify && node app/scripts/verify-android-manifest.mjs",
     "start:server": "npm run start --workspace=@iceberg/server",
     "eval:mock": "npm run build && npm run build:evals && node evals/dist/run-evals.js --mode mock",
     "eval": "npm run build && npm run build:evals && node evals/dist/run-evals.js --mode real",
@@ -38,6 +42,7 @@
   },
   "devDependencies": {
     "@types/node": "^22.15.0",
-    "typescript": "^5.8.0"
+    "typescript": "^5.8.0",
+    "yaml": "^2.9.1"
   }
 }

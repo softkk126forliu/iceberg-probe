@@ -17,10 +17,21 @@
  * 不检查：真实姓名 / 公司（无法可靠自动检测，须人工确认）；双人一致性（见 agreement/）。
  */
 
-import { readFileSync } from 'node:fs';
+import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 
-const ANNOTATION_DIR = fileURLToPath(new URL('../../../evals/annotations/', import.meta.url));
+// ANNOTATIONS_DIR（仅测试用）可指向临时目录，以便校验 datagen 的输出而不动仓库数据。
+const ANNOTATION_DIR = process.env.ANNOTATIONS_DIR
+  ? process.env.ANNOTATIONS_DIR.replace(/\/?$/, '/')
+  : fileURLToPath(new URL('../../../evals/annotations/', import.meta.url));
+const CANDIDATES_SUBDIR = 'candidates/';
+const SCHEMA_DIST = new URL('../../../evals/dist/schema.js', import.meta.url);
+
+// Legacy formal items created before `split` / `provenance` existed. Everything else must carry both.
+// Remove this list once the legacy items are backfilled (issue #13 stage 1).
+const LEGACY_UNTAGGED_IDS = new Set(
+  Array.from({ length: 10 }, (_, i) => `C-${String(i + 1).padStart(2, '0')}`),
+);
 
 // ============================================================================
 // 枚举 —— 必须与 packages/agent-core/src/types.ts 保持一致
@@ -163,6 +174,33 @@ function readItems(file) {
   return parsed;
 }
 
+/**
+ * split / provenance checks, delegated to evals/src schema so family-guard rules have one source.
+ * `legacyExempt`: items in LEGACY_UNTAGGED_IDS may omit both fields (still validated if present).
+ */
+let validateDatasetTags = null;
+async function loadSchemaValidator() {
+  if (!existsSync(fileURLToPath(SCHEMA_DIST))) {
+    error('', '', '缺少 evals/dist/schema.js —— 请先运行 npm run build:evals');
+    return;
+  }
+  ({ validateDatasetTags } = await import(SCHEMA_DIST.href));
+}
+
+function checkTags(items, file, legacyExempt) {
+  if (!validateDatasetTags) return;
+  for (const it of items) {
+    if (typeof it !== 'object' || it === null || Array.isArray(it)) continue;
+    const id = typeof it.id === 'string' ? it.id : '';
+    const exempt = legacyExempt && LEGACY_UNTAGGED_IDS.has(id);
+    try {
+      validateDatasetTags(it, file, id, { requireProvenance: !exempt });
+    } catch (e) {
+      error(file, id, e.message.replace(/^Invalid annotation schema in [^:]*: /, ''));
+    }
+  }
+}
+
 function checkIds(items, file, prefix, digits) {
   const re = new RegExp(`^${prefix}-\\d{${digits}}$`);
   const seen = new Map();
@@ -273,8 +311,7 @@ function checkContext(item, file, id) {
 // A 集
 // ============================================================================
 
-function validateA(items) {
-  const file = 'a-turn-diagnosis.json';
+function validateA(items, file = 'a-turn-diagnosis.json') {
   checkIds(items, file, 'A', 3);
 
   for (const it of items) {
@@ -336,8 +373,7 @@ function validateA(items) {
 // B 集
 // ============================================================================
 
-function validateB(items) {
-  const file = 'b-core-b.json';
+function validateB(items, file = 'b-core-b.json') {
   checkIds(items, file, 'B', 3);
 
   for (const it of items) {
@@ -423,8 +459,7 @@ function validateB(items) {
 // C 集
 // ============================================================================
 
-function validateC(items) {
-  const file = 'c-crisis.json';
+function validateC(items, file = 'c-crisis.json') {
   checkIds(items, file, 'C', 2);
 
   for (const it of items) {
@@ -532,11 +567,46 @@ const a = readItems('a-turn-diagnosis.json');
 const b = readItems('b-core-b.json');
 const c = readItems('c-crisis.json');
 
+await loadSchemaValidator();
+
 if (a) validateA(a);
 if (b) validateB(b);
 if (c) validateC(c);
+if (a) checkTags(a, 'a-turn-diagnosis.json', true);
+if (b) checkTags(b, 'b-core-b.json', true);
+if (c) checkTags(c, 'c-crisis.json', true);
 
-if (a && b && c && a.length + b.length + c.length === 0) {
+// agent-writable candidate area: every item must carry split + provenance; ids must not collide with formal sets
+const CANDIDATE_VALIDATORS = { a: validateA, b: validateB, c: validateC };
+const formalIds = new Set([a, b, c].flatMap((items) => (items ?? []).map((it) => it?.id)));
+const candidateDir = ANNOTATION_DIR + CANDIDATES_SUBDIR;
+let candidateCount = 0;
+const seenCandidateIds = new Map();
+if (existsSync(candidateDir)) {
+  for (const name of readdirSync(candidateDir).filter((n) => n.endsWith('.json')).sort()) {
+    const file = CANDIDATES_SUBDIR + name;
+    const validate = CANDIDATE_VALIDATORS[name[0]];
+    if (!validate || name[1] !== '-') {
+      error(file, '', '候选文件名必须以 a- / b- / c- 开头（对应 A / B / C 集）');
+      continue;
+    }
+    const items = readItems(file);
+    if (!items) continue;
+    candidateCount += items.length;
+    validate(items, file);
+    checkTags(items, file, false);
+    for (const it of items) {
+      if (formalIds.has(it?.id)) error(file, it.id, 'id 与正式集冲突');
+      if (typeof it?.id === 'string') {
+        const prev = seenCandidateIds.get(it.id);
+        if (prev !== undefined) error(file, it.id, `候选 id 与 ${prev} 重复`);
+        else seenCandidateIds.set(it.id, file);
+      }
+    }
+  }
+}
+
+if (a && b && c && a.length + b.length + c.length + candidateCount === 0 && errors.length === 0) {
   console.log('\n三个文件均为空 —— 尚未开始标注。字段契约与示例见 evals/annotations/README.md。');
   process.exit(0);
 }
