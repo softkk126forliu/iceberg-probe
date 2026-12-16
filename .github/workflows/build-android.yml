@@ -41,6 +41,9 @@ jobs:
       - name: Audit production runtime dependencies (omit dev)
         run: npm audit --omit=dev --audit-level=high
 
+      - name: Audit full workspace dependency tree (including build & dev)
+        run: npm audit --audit-level=high
+
       - name: Run full workspace verification (typecheck, unit tests, evals, sync, manifest)
         env:
           ICEBERG_API_ORIGIN: ${{ vars.ICEBERG_API_ORIGIN || 'https://api.iceberg-probe.example' }}
