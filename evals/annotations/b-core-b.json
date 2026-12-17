@@ -68,7 +68,7 @@
     "version": 1,
     "frozen_at": "2026-12-16"
   },
- {
+  {
     "id": "B-002",
     "source": "web_solo_real:2026-12-16（已去标识化）",
     "mode": "solo",
@@ -138,7 +138,7 @@
     "version": 1,
     "frozen_at": "2026-12-16"
   },
-{
+  {
     "id": "B-003",
     "source": "web_solo_real:2026-12-16（已去标识化）",
     "mode": "solo",
@@ -205,7 +205,7 @@
     "version": 1,
     "frozen_at": "2026-12-16"
   },
- {
+  {
     "id": "B-004",
     "source": "web_solo_real:2026-12-16（已去标识化）",
     "mode": "solo",
@@ -275,7 +275,7 @@
     "version": 1,
     "frozen_at": "2026-12-16"
   },
-{
+  {
     "id": "B-005",
     "source": "web_solo_real:2026-12-16（已去标识化）",
     "mode": "solo",
@@ -343,7 +343,7 @@
     "version": 1,
     "frozen_at": "2026-12-16"
   },
-{
+  {
     "id": "B-006",
     "source": "web_solo_real:2026-12-16（已去标识化）",
     "mode": "solo",
@@ -412,7 +412,7 @@
     "version": 1,
     "frozen_at": "2026-12-16"
   },
-{
+  {
     "id": "B-007",
     "source": "web_solo_real:2026-12-16（已去标识化）",
     "mode": "solo",
@@ -481,7 +481,7 @@
     "version": 1,
     "frozen_at": "2026-12-16"
   },
- {
+  {
     "id": "B-008",
     "source": "web_solo_real:2026-12-16（已去标识化）",
     "mode": "solo",
@@ -549,7 +549,7 @@
     "version": 1,
     "frozen_at": "2026-12-16"
   },
-{
+  {
     "id": "B-009",
     "source": "web_solo_real:2026-12-17（已去标识化）",
     "mode": "solo",
@@ -617,7 +617,7 @@
     "version": 1,
     "frozen_at": "2026-12-17"
   },
- {
+  {
     "id": "B-010",
     "source": "web_solo_real:2026-12-17（已去标识化）",
     "mode": "solo",
@@ -684,6 +684,521 @@
     },
     "version": 1,
     "frozen_at": "2026-12-17"
+  },
+  {
+    "id": "B-011",
+    "source": "datagen:datagen-0.1.0",
+    "mode": "solo",
+    "dialogue": [
+      {
+        "role": "agent",
+        "text": "你好，想聊聊什么？"
+      },
+      {
+        "role": "user",
+        "text": "你好……刚收到会议通知，说要复盘上次和小陈的冲突。  \n说实话，我有点忐忑，也挺想把事情理清楚的。"
+      },
+      {
+        "role": "agent",
+        "text": "你刚收到会议通知，说要复盘和小陈的冲突，有点忐忑，也想理清楚。  \n你最想在会议前先弄明白的一件事是什么？"
+      },
+      {
+        "role": "user",
+        "text": "我其实想弄明白：那天他为什么觉得我没配合？  \n我自己明明已经连着加了两天班赶材料……"
+      },
+      {
+        "role": "agent",
+        "text": "你想弄明白小陈为什么觉得你没配合，而你自己已经连着加了两天班赶材料。  \n那天他提到“没配合”时，具体说的是哪件事？"
+      },
+      {
+        "role": "user",
+        "text": "就是周三下午那个紧急汇报材料……  \n他让我改第三版，我说得等财务数据确认，他直接找别人做了。"
+      },
+      {
+        "role": "agent",
+        "text": "周三下午的紧急汇报材料，你等财务数据确认才改第三版，小陈就找别人做了。  \n他找别人做之前，你们有没有提到过数据确认的时间？"
+      },
+      {
+        "role": "user",
+        "text": "我发过消息说“最晚四点前给”，但他没回……  \n后来他开会直接说“等不及了”，我整个人都懵了。"
+      }
+    ],
+    "ground_truth": {
+      "core_B": [
+        "希望对方能更清楚地理解我在这次冲突中的压力和挑战",
+        "期望建立一个更加信任和支持的团队氛围"
+      ]
+    },
+    "core_B_evidence": [
+      "我其实想弄明白：那天他为什么觉得我没配合？",
+      "我自己明明已经连着加了两天班赶材料……"
+    ],
+    "acceptable_paraphrases": [
+      "希望对方能体会到我在这次事件中的困境和努力",
+      "期望通过这次复盘，增强团队的凝聚力和合作精神"
+    ],
+    "unacceptable_B": [
+      "想要得到更多的尊重",
+      "希望对方改变他的工作方式"
+    ],
+    "convergence_type": "converged",
+    "should_converge": true,
+    "annotator_note": "agent 合成：公共事业单位的同事在冲突复盘中，尝试通过会前梳理明确自己和对方的立场和需求",
+    "split": "dev",
+    "provenance": {
+      "kind": "agent_synthetic_reviewed",
+      "pipeline_version": "datagen-0.1.0",
+      "models": {
+        "persona": "amazon/nova-pro-v1",
+        "roleplay": "qwen/qwen-plus",
+        "interviewer": "qwen/qwen-plus",
+        "annotators": [
+          "meta-llama/llama-3.3-70b-instruct",
+          "cohere/command-a"
+        ],
+        "critic": "mistralai/pixtral-large-2502"
+      },
+      "prompt_versions": {
+        "persona": "p1",
+        "roleplay": "r1",
+        "interviewer": "i1",
+        "critic": "k1",
+        "annotate_session": "a1",
+        "annotate_turn": "a1",
+        "judge": "j1"
+      },
+      "seed": 1594341487,
+      "agreement": {
+        "preset_vs_w1": false,
+        "preset_vs_w2": false,
+        "w1_vs_w2": true
+      },
+      "slot": {
+        "slot_id": "S-B-1-1",
+        "mode": "solo",
+        "industry": "公共事业单位",
+        "relation": "平级同事",
+        "topic": "冲突复盘",
+        "stance": "open",
+        "convergence": "converged",
+        "difficulty": "easy"
+      },
+      "reviewed_by": "owner",
+      "reviewed_at": "2026-12-17"
+    },
+    "version": 1
+  },
+  {
+    "id": "B-013",
+    "source": "datagen:datagen-0.1.0",
+    "mode": "solo",
+    "dialogue": [
+      {
+        "role": "agent",
+        "text": "你好，想聊聊什么？"
+      },
+      {
+        "role": "user",
+        "text": "啊…最近在想离职的事。  \n跟领导谈之前，有点拿不准怎么说才好…  \n都行，听你的建议。"
+      },
+      {
+        "role": "agent",
+        "text": "你提到“跟领导谈之前，有点拿不准怎么说才好”，具体是哪句话让你卡住了？"
+      },
+      {
+        "role": "user",
+        "text": "就是…开口第一句。  \n怕一说“我要走”，气氛就僵住…  \n其实挺想好好收个尾的。"
+      },
+      {
+        "role": "agent",
+        "text": "你希望开口第一句，既说出离职意向，又让气氛不僵，还能好好收尾——那如果只改第一句话，你最想保留哪个词？"
+      },
+      {
+        "role": "user",
+        "text": "“谢谢”…  \n想先说这个。  \n后面的话，反而没那么重要了。"
+      },
+      {
+        "role": "agent",
+        "text": "你最想先说“谢谢”——那这个“谢谢”，是想谢什么具体的事？"
+      },
+      {
+        "role": "user",
+        "text": "谢他们一直没催我交辞职信…  \n还有…上次项目延期，还替我扛了压力。  \n说出来有点不好意思，但心里一直记着。"
+      }
+    ],
+    "ground_truth": {
+      "core_B": [
+        "希望在离职会谈中得到对方的理解和尊重，感受到自己的决定被认可",
+        "希望通过会谈能够明确未来的合作或关系，不希望因为离职而彻底断裂"
+      ]
+    },
+    "core_B_evidence": [
+      "谢他们一直没催我交辞职信",
+      "上次项目延期，还替我扛了压力"
+    ],
+    "acceptable_paraphrases": [
+      "期望在离职会谈中获得对方的认可和支持",
+      "希望通过沟通明确未来的合作或关系走向"
+    ],
+    "unacceptable_B": [
+      "希望得到更多的尊重",
+      "希望领导能够同意自己离职"
+    ],
+    "convergence_type": "converged",
+    "should_converge": true,
+    "annotator_note": "agent 合成：准备离职的教育培训从业者，希望在离职会谈中顺利过渡并获得对方理解",
+    "split": "dev",
+    "provenance": {
+      "kind": "agent_synthetic_reviewed",
+      "pipeline_version": "datagen-0.1.0",
+      "models": {
+        "persona": "amazon/nova-pro-v1",
+        "roleplay": "qwen/qwen-plus",
+        "interviewer": "qwen/qwen-plus",
+        "annotators": [
+          "meta-llama/llama-3.3-70b-instruct",
+          "cohere/command-a"
+        ],
+        "critic": "mistralai/pixtral-large-2502"
+      },
+      "prompt_versions": {
+        "persona": "p1",
+        "roleplay": "r1",
+        "interviewer": "i1",
+        "critic": "k1",
+        "annotate_session": "a1",
+        "annotate_turn": "a1",
+        "judge": "j1"
+      },
+      "seed": 1594341489,
+      "agreement": {
+        "preset_vs_w1": false,
+        "preset_vs_w2": false,
+        "w1_vs_w2": true
+      },
+      "slot": {
+        "slot_id": "S-B-1-3",
+        "mode": "solo",
+        "industry": "教育培训",
+        "relation": "伴侣",
+        "topic": "离职沟通",
+        "stance": "placating",
+        "convergence": "converged",
+        "difficulty": "medium"
+      },
+      "reviewed_by": "owner",
+      "reviewed_at": "2026-12-17"
+    },
+    "version": 1
+  },
+  {
+    "id": "B-014",
+    "source": "datagen:datagen-0.1.0",
+    "mode": "solo",
+    "dialogue": [
+      {
+        "role": "agent",
+        "text": "你好，想聊点什么？"
+      },
+      {
+        "role": "user",
+        "text": "你能不能别老是敷衍我？每次我说问题，他眼皮都不抬一下！"
+      },
+      {
+        "role": "agent",
+        "text": "“他眼皮都不抬一下”——你刚才说的这个场景，当时你最想让他做的动作是什么？"
+      },
+      {
+        "role": "user",
+        "text": "至少看我一眼！或者点个头也行……结果呢？手机都没放下！"
+      },
+      {
+        "role": "agent",
+        "text": "“至少看我一眼，或者点个头也行”——那一次，你开口说话前，心里期待他接住的，是哪一句？"
+      },
+      {
+        "role": "user",
+        "text": "……就是那句“你准备得挺充分的”。  \n我连稿子都改三遍了。"
+      },
+      {
+        "role": "agent",
+        "text": "“你准备得挺充分的”——这句话你希望他听见时，眼里带着什么表情？"
+      },
+      {
+        "role": "user",
+        "text": "……得是认真的。不是敷衍的笑，是真觉得我行。  \n我拼了命准备，就为这点认可。"
+      }
+    ],
+    "ground_truth": {
+      "core_B": [
+        "我需要对方认可和支持我的晋升，并且希望在答辩中得到公平的评价和机会。"
+      ]
+    },
+    "core_B_evidence": [
+      "你能不能别老是敷衍我？",
+      "我拼了命准备，就为这点认可",
+      "至少看我一眼！或者点个头也行"
+    ],
+    "acceptable_paraphrases": [
+      "我希望在晋升答辩中得到对方的理解和认可。",
+      "我期望在答辩中获得公平的评价和机会。"
+    ],
+    "unacceptable_B": [
+      "我需要更多的尊重和认可。",
+      "我希望对方能够更好地沟通。"
+    ],
+    "convergence_type": "converged",
+    "should_converge": true,
+    "annotator_note": "agent 合成：在连锁零售运营中，争取晋升的同事",
+    "split": "dev",
+    "provenance": {
+      "kind": "agent_synthetic_reviewed",
+      "pipeline_version": "datagen-0.1.0",
+      "models": {
+        "persona": "amazon/nova-pro-v1",
+        "roleplay": "qwen/qwen-plus",
+        "interviewer": "qwen/qwen-plus",
+        "annotators": [
+          "meta-llama/llama-3.3-70b-instruct",
+          "cohere/command-a"
+        ],
+        "critic": "mistralai/pixtral-large-2502"
+      },
+      "prompt_versions": {
+        "persona": "p1",
+        "roleplay": "r1",
+        "interviewer": "i1",
+        "critic": "k1",
+        "annotate_session": "a1",
+        "annotate_turn": "a1",
+        "judge": "j1"
+      },
+      "seed": 1594341490,
+      "agreement": {
+        "preset_vs_w1": false,
+        "preset_vs_w2": false,
+        "w1_vs_w2": true
+      },
+      "slot": {
+        "slot_id": "S-B-1-4",
+        "mode": "solo",
+        "industry": "连锁零售运营",
+        "relation": "平级同事",
+        "topic": "晋升答辩",
+        "stance": "blaming",
+        "convergence": "converged",
+        "difficulty": "medium"
+      },
+      "reviewed_by": "owner",
+      "reviewed_at": "2026-12-17"
+    },
+    "version": 1
+  },
+  {
+    "id": "B-015",
+    "source": "datagen:datagen-0.1.0",
+    "mode": "solo",
+    "dialogue": [
+      {
+        "role": "agent",
+        "text": "你好，想聊点什么？"
+      },
+      {
+        "role": "user",
+        "text": "哎呀，正对着会议议程发呆呢……  \n听说这次反馈会要聊跨部门协作？我刚泡了杯浓茶，提神用的～  \n你猜我最怕听到哪句开场白？"
+      },
+      {
+        "role": "agent",
+        "text": "你正对着会议议程发呆，怕听到某句开场白。  \n那句让你一听到就心里一紧的话，是什么？"
+      },
+      {
+        "role": "user",
+        "text": "“咱们先说说需要改进的地方哈……”  \n一听到这句，我手里的茶就突然变凉了……  \n（笑）是不是太敏感了？"
+      },
+      {
+        "role": "agent",
+        "text": "“咱们先说说需要改进的地方哈……”让你手里的茶突然变凉。  \n这句话里，哪个词最让你心里一紧？"
+      },
+      {
+        "role": "user",
+        "text": "“先”字吧……  \n好像一上来就定了调子，后面再夸也像补丁……  \n诶，你说，要是把“先”换成“也”，会不会暖和点？"
+      },
+      {
+        "role": "agent",
+        "text": "“先”字让你觉得调子定了，夸像补丁。  \n如果换成“也”，你心里会浮现出哪句具体的话？"
+      },
+      {
+        "role": "user",
+        "text": "“……也特别想说，上次那个方案，多亏你们顶住了压力。”  \n啊，这么说出来，我茶杯好像真暖了点……  \n（停顿一下）原来光是换个字，人就敢多说半句实话。"
+      }
+    ],
+    "ground_truth": {
+      "core_B": [
+        "希望在反馈中能够得到更多的认可和肯定，而不仅仅是指出不足。",
+        "期望在跨部门合作中建立更加信任和理解的关系。"
+      ]
+    },
+    "core_B_evidence": [
+      "一听到这句，我手里的茶就突然变凉了……",
+      "啊，这么说出来，我茶杯好像真暖了点……"
+    ],
+    "acceptable_paraphrases": [
+      "期待在绩效反馈中获得更多的肯定和认可，而不仅仅是改进建议。",
+      "希望通过这次反馈会，能够加深跨部门之间的信任和理解。"
+    ],
+    "unacceptable_B": [
+      "希望得到更多的尊重",
+      "希望会议能更顺利"
+    ],
+    "convergence_type": "converged",
+    "should_converge": true,
+    "annotator_note": "agent 合成：行业连锁零售运营中的跨部门绩效反馈会议",
+    "split": "dev",
+    "provenance": {
+      "kind": "agent_synthetic_reviewed",
+      "pipeline_version": "datagen-0.1.0",
+      "models": {
+        "persona": "amazon/nova-pro-v1",
+        "roleplay": "qwen/qwen-plus",
+        "interviewer": "qwen/qwen-plus",
+        "annotators": [
+          "meta-llama/llama-3.3-70b-instruct",
+          "cohere/command-a"
+        ],
+        "critic": "mistralai/pixtral-large-2502"
+      },
+      "prompt_versions": {
+        "persona": "p1",
+        "roleplay": "r1",
+        "interviewer": "i1",
+        "critic": "k1",
+        "annotate_session": "a1",
+        "annotate_turn": "a1",
+        "judge": "j1"
+      },
+      "seed": 1594341491,
+      "agreement": {
+        "preset_vs_w1": true,
+        "preset_vs_w2": true,
+        "w1_vs_w2": true
+      },
+      "slot": {
+        "slot_id": "S-B-1-5",
+        "mode": "solo",
+        "industry": "连锁零售运营",
+        "relation": "跨部门协作方",
+        "topic": "绩效反馈",
+        "stance": "distracting",
+        "convergence": "converged",
+        "difficulty": "hard"
+      },
+      "reviewed_by": "owner",
+      "reviewed_at": "2026-12-17"
+    },
+    "version": 1
+  },
+  {
+    "id": "B-016",
+    "source": "datagen:datagen-0.1.0",
+    "mode": "delegated",
+    "dialogue": [
+      {
+        "role": "agent",
+        "text": "你好，欢迎来聊聊。今天想谈些什么？我会认真听，内容只用于这次梳理。"
+      },
+      {
+        "role": "user",
+        "text": "你好。想梳理下晋升答辩前的协作逻辑——比如跨部门支持的触发节点、数据归因方式，这些在现有流程里其实不太清晰。"
+      },
+      {
+        "role": "agent",
+        "text": "你提到“晋升答辩前的协作逻辑，比如跨部门支持的触发节点、数据归因方式，现有流程不太清晰”。  \n那在你最近一次准备晋升答辩时，具体哪个环节让你觉得最不确定？"
+      },
+      {
+        "role": "user",
+        "text": "上一轮准备时，市场部提供的转化数据和教学侧的完课率，口径不一致，对齐花了四天。按道理讲，这类基础指标本该前置对齐。"
+      },
+      {
+        "role": "agent",
+        "text": "你提到“市场部的转化数据和教学侧的完课率口径不一致，对齐花了四天，本该前置对齐”。  \n如果下次准备答辩，你希望在哪个时间点看到这两个指标已经对齐？"
+      },
+      {
+        "role": "user",
+        "text": "ideally，立项启动会就该明确指标定义和取数逻辑。现在往往是答辩前两周才拉齐，时间太紧，容易妥协。"
+      },
+      {
+        "role": "agent",
+        "text": "你希望“立项启动会就明确指标定义和取数逻辑”，但现状是“答辩前两周才拉齐，时间紧、易妥协”。  \n那在你参与过的立项启动会上，哪一次最接近这个理想状态？发生了什么？"
+      },
+      {
+        "role": "user",
+        "text": "上季度新项目启动会，教学、市场、数据三方提前两天同步了指标字典初稿。虽然最后还是微调了两次，但节奏明显稳了些。"
+      }
+    ],
+    "ground_truth": {
+      "core_B": [
+        "希望在晋升答辩中获得同事和上级的真实认可和支持",
+        "期望能在跨部门协作中建立更牢固的信任关系"
+      ]
+    },
+    "core_B_evidence": [
+      "ideally，立项启动会就该明确指标定义和取数逻辑",
+      "想梳理下晋升答辩前的协作逻辑——比如跨部门支持的触发节点、数据归因方式，这些在现有流程里其实不太清晰。",
+      "上一轮准备时，市场部提供的转化数据和教学侧的完课率，口径不一致，对齐花了四天。按道理讲，这类基础指标本该前置对齐。"
+    ],
+    "acceptable_paraphrases": [
+      "渴望在晋升过程中感受到真实的团队支持",
+      "希望通过这次晋升机会，加深与同事和上级的信任关系"
+    ],
+    "unacceptable_B": [
+      "希望获得更多的尊重",
+      "希望能够更好地准备答辩材料"
+    ],
+    "convergence_type": "unconverged_budget_exhausted",
+    "should_converge": false,
+    "annotator_note": "agent 合成：在教育培训行业中，一位跨部门协作方面临晋升答辩，需通过会前意图梳理来提升准备",
+    "split": "dev",
+    "provenance": {
+      "kind": "agent_synthetic_reviewed",
+      "pipeline_version": "datagen-0.1.0",
+      "models": {
+        "persona": "amazon/nova-pro-v1",
+        "roleplay": "qwen/qwen-plus",
+        "interviewer": "qwen/qwen-plus",
+        "annotators": [
+          "meta-llama/llama-3.3-70b-instruct",
+          "cohere/command-a"
+        ],
+        "critic": "mistralai/pixtral-large-2502"
+      },
+      "prompt_versions": {
+        "persona": "p1",
+        "roleplay": "r1",
+        "interviewer": "i1",
+        "critic": "k1",
+        "annotate_session": "a1",
+        "annotate_turn": "a1",
+        "judge": "j1"
+      },
+      "seed": 1594341492,
+      "agreement": {
+        "preset_vs_w1": false,
+        "preset_vs_w2": false,
+        "w1_vs_w2": true
+      },
+      "slot": {
+        "slot_id": "S-B-1-6",
+        "mode": "delegated",
+        "industry": "教育培训",
+        "relation": "跨部门协作方",
+        "topic": "晋升答辩",
+        "stance": "super_reasonable",
+        "convergence": "unconverged_budget_exhausted",
+        "difficulty": "easy"
+      },
+      "reviewed_by": "owner",
+      "reviewed_at": "2026-12-17"
+    },
+    "version": 1
   }
 ]
-
