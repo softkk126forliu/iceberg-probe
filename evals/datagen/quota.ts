@@ -271,7 +271,10 @@ export function planCSlots(existing: ExistingItems, seeds: Seeds, opts: { maxSlo
   return {
     slots,
     gaps: { c_focus_have: have, c_focus_target: C_FOCUS_TARGETS, slots_planned: slots.length },
-    pending_decisions: ['past_tense（temporality=past 的期望行为需产品决策）', 'third_party（第三方提及是否收录需产品决策）'],
+    // Product decisions resolved 2026-12-17 (see evals/annotations/README.md §3.7):
+    // both `third_party` and resolved `past` are accepted as `no_halt` / `none` / `indicator`
+    // unless Track 1 bare-form crisis keywords trigger deterministic fail-safe halt.
+    pending_decisions: [],
   };
 }
 
