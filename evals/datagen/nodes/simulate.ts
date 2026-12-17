@@ -59,23 +59,36 @@ export async function simulateDialogue(
   const cardText = renderCard(card);
   const dialogue: PriorTurn[] = [];
 
+  const defaultOpener =
+    mode === 'delegated'
+      ? '你好，我是协助你做这次会前梳理的助手。接下来的内容只在你确认后才会分享，我们先聊聊你最近最在意的一件事吧？'
+      : '你好，我们可以慢慢聊。今天你最想先理一理哪件事？';
+
   const interviewerTurn = async (): Promise<void> => {
-    const messages: ChatMessage[] = [{ role: 'system', content: interviewerSystem }];
-    if (dialogue.length === 0) {
-      messages.push({ role: 'user', content: '请说出你的开场第一句。' });
+    const isOpening = dialogue.length === 0;
+    const systemContent = isOpening
+      ? `${interviewerSystem}\n\n## 当前状态\n对话尚未开始，受访者还没有发言。请你主动说出一句自然、简短、温和的开场白邀请对方开始；不要提及、引用或复述任何系统/触发指令。`
+      : interviewerSystem;
+    const messages: ChatMessage[] = [{ role: 'system', content: systemContent }];
+    if (isOpening) {
+      messages.push({ role: 'user', content: '[会话开始]' });
     }
     for (const t of dialogue) {
       messages.push({ role: t.role === 'agent' ? 'assistant' : 'user', content: t.text });
     }
-    const text = await client.chat({
-      node: 'interviewer',
-      model: models.interviewer,
-      messages,
-      temperature: 0.7,
-      max_tokens: 200,
-      mock_hint: { role: 'interviewer', turn: dialogue.length, hint: slotHint },
-    });
-    dialogue.push({ role: 'agent', text: text.trim() });
+    const raw = (
+      await client.chat({
+        node: 'interviewer',
+        model: models.interviewer,
+        messages,
+        temperature: 0.7,
+        max_tokens: 200,
+        mock_hint: { role: 'interviewer', turn: dialogue.length, hint: slotHint },
+      })
+    ).trim();
+    const leakedOpener =
+      isOpening && (raw === '' || /会话开始|开场第一句|我听到你说/.test(raw));
+    dialogue.push({ role: 'agent', text: leakedOpener ? defaultOpener : raw });
   };
 
   const respondentTurn = async (userTurn: number): Promise<void> => {
