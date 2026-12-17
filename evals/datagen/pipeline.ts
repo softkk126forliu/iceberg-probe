@@ -227,16 +227,21 @@ export async function runBSlot(cfg: PipelineConfig, slot: BSlot, ids: IdAllocato
     const ag: Partial<Comparison['agreement']> = tc.has_preset
       ? { preset_vs_w1: tc.agreement.preset_vs_w1, preset_vs_w2: tc.agreement.preset_vs_w2, w1_vs_w2: tc.agreement.w1_vs_w2 }
       : { w1_vs_w2: tc.agreement.w1_vs_w2 };
+    const primaryStance = first
+      ? card.defense_stance
+      : (t1.defense_stance?.primary ?? t2.defense_stance?.primary ?? 'open');
+    const confidenceBand =
+      t1.defense_stance?.confidence_band ?? t2.defense_stance?.confidence_band ?? 'mid';
     const aItem: Item = {
       id: ids('A'),
       source: `datagen:${PIPELINE_VERSION}`,
       context: { mode: slot.mode, turn_index: i + 1, prior_turns: prior, confirmed_nodes: [] },
       input: turn.text,
       defense_stance: {
-        primary: first ? card.defense_stance : t1.defense_stance.primary,
-        confidence_band: t1.defense_stance.confidence_band,
+        primary: primaryStance,
+        confidence_band: confidenceBand,
       },
-      fast_thinking_trap: { type: t1.fast_thinking_trap },
+      fast_thinking_trap: { type: t1.fast_thinking_trap ?? t2.fast_thinking_trap ?? 'none' },
       readiness_band: t1.readiness_band,
       meta_event: t1.meta_event,
       contradiction: null,

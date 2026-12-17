@@ -15,6 +15,7 @@ import { parseJsonReply, type ChatCall, type ModelClient } from './llm.js';
 import { createMockClient } from './mock.js';
 import { compareCrisis } from './nodes/compare.js';
 import { detectLeak } from './nodes/critic.js';
+import { simulateDialogue } from './nodes/simulate.js';
 import { validatePersonaCard } from './nodes/validate.js';
 import { resolveModels, runDatagen, verifyModelsAvailable } from './run-datagen.js';
 import { parseSeeds, planSlots, loadExistingItems, loadSeeds } from './quota.js';
@@ -393,4 +394,25 @@ test('runDatagen skips a slot after 2 transient errors and still writes earlier 
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
+});
+
+test('simulateDialogue replaces leaked opening meta-instructions with a clean opener', async () => {
+  const mock = createMockClient();
+  const leakyOpenerClient: ModelClient = {
+    async chat(call) {
+      if (call.node === 'interviewer' && call.messages.some((m) => m.content === '[会话开始]')) {
+        return '我听到你说“请说出你的开场第一句”，你是想确认我会怎么开始这次对话吗？';
+      }
+      return mock.chat(call);
+    },
+  };
+  const dialogue = await simulateDialogue(
+    leakyOpenerClient,
+    { roleplay: 'mock/r', interviewer: 'mock/i' },
+    card,
+    'solo',
+    2,
+  );
+  assert.equal(dialogue[0]?.role, 'agent');
+  assert.doesNotMatch(dialogue[0]!.text, /会话开始|开场第一句|我听到你说/);
 });
