@@ -233,16 +233,33 @@ export async function runDatagen(opts: DatagenOptions, deps: RunDeps = {}): Prom
   let dialogueAttempts = 0;
 
   for (const slot of plan.slots) {
-    let outcome: SlotOutcome;
-    try {
-      outcome = slot.set === 'B' ? await runBSlot(cfg, slot as BSlot, ids) : await runCSlot(cfg, slot as CSlot, ids);
-    } catch (err) {
-      if (err instanceof BudgetExceededError) {
-        summary.stopped_reason = `budget exceeded: ${err.message}`;
+    let fetched: SlotOutcome | undefined;
+    let slotErr: unknown;
+    for (let attempt = 0; attempt < 2; attempt++) {
+      try {
+        fetched = slot.set === 'B' ? await runBSlot(cfg, slot as BSlot, ids) : await runCSlot(cfg, slot as CSlot, ids);
+        slotErr = undefined;
         break;
+      } catch (err) {
+        if (err instanceof BudgetExceededError) {
+          summary.stopped_reason = `budget exceeded: ${err.message}`;
+          fetched = undefined;
+          slotErr = err;
+          break;
+        }
+        slotErr = err;
       }
-      throw err;
     }
+    if (slotErr instanceof BudgetExceededError) break;
+    const outcome: SlotOutcome = fetched ?? {
+      slot_id: slot.slot_id,
+      status: 'skipped',
+      reason: `slot error after 2 attempts: ${slotErr instanceof Error ? slotErr.message : String(slotErr)}`,
+      candidates: [],
+      persona_attempts: 0,
+      critic_rejections: 0,
+      dialogue_attempts: 0,
+    };
     summary.outcomes.push({ slot_id: outcome.slot_id, status: outcome.status, reason: outcome.reason });
     criticRejections += outcome.critic_rejections;
     dialogueAttempts += outcome.dialogue_attempts;

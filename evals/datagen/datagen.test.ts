@@ -11,7 +11,7 @@ import {
 import { computeProvenanceBreakdown } from '../provenance-report.js';
 import type { CoreBItemResult } from '../types.js';
 import { CandidateWriteError, resolveCandidatePath, writeCandidateFile } from './fs-guard.js';
-import type { ChatCall, ModelClient } from './llm.js';
+import { parseJsonReply, type ChatCall, type ModelClient } from './llm.js';
 import { createMockClient } from './mock.js';
 import { compareCrisis } from './nodes/compare.js';
 import { detectLeak } from './nodes/critic.js';
@@ -348,6 +348,48 @@ test('PR-F L1: writeCandidateFile rejects pre-existing symlink targets escaping 
       CandidateWriteError,
     );
     assert.equal(readFileSync(outsideFile, 'utf8'), 'ORIGINAL_OUTSIDE');
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('parseJsonReply extracts first balanced JSON object when model appends extra prose or objects', () => {
+  const trailingObject = '{"ok": true, "note": "has {braces} and \\"quotes\\""}\nNote: see {"ignored": 1}';
+  assert.deepEqual(parseJsonReply(trailingObject), { ok: true, note: 'has {braces} and "quotes"' });
+
+  const leadingBadBrace = 'prefix {not json} then {"valid": 42} trailing {also_ignored: true}';
+  assert.deepEqual(parseJsonReply(leadingBadBrace), { valid: 42 });
+
+  assert.throws(() => parseJsonReply('no json here'), /not valid JSON/);
+});
+
+test('runDatagen skips a slot after 2 transient errors and still writes earlier ok candidates', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'dg-slot-resilience-'));
+  try {
+    cpSync(ANNOTATIONS, dir, { recursive: true });
+    const mock = createMockClient();
+    let annotateBCalls = 0;
+    const flakyClient: ModelClient = {
+      async chat(call) {
+        if (call.node === 'annotate_b') {
+          annotateBCalls += 1;
+          // Slot 1 uses 2 blind annotators (calls 1..2) and succeeds; Slot 2 fails on every attempt.
+          if (annotateBCalls >= 3) {
+            return 'not valid json at all';
+          }
+        }
+        return mock.chat(call);
+      },
+    };
+
+    const summary = await runDatagen(
+      { set: 'B', slots: 2, seed: 11, mode: 'mock', maxCostUsd: 1, out: dir, dryRun: false },
+      { client: flakyClient, log: () => {} },
+    );
+    assert.equal(summary.ok, 1);
+    assert.equal(summary.skipped, 1);
+    assert.match(summary.outcomes[1]?.reason ?? '', /slot error after 2 attempts/);
+    assert.ok(existsSync(join(dir, 'candidates', 'b-synthetic.json')), 'Earlier ok slot must still be written');
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }

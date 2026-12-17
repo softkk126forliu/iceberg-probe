@@ -77,7 +77,43 @@ export function createRealClient(guard: CostBudgetGuard, apiKey: string, baseUrl
   };
 }
 
-/** Parses a model reply as JSON, tolerating Markdown code fences and surrounding prose. */
+function extractBalancedJsonObjects(text: string): string[] {
+  const results: string[] = [];
+  let depth = 0;
+  let start = -1;
+  let inString = false;
+  let escaped = false;
+  for (let i = 0; i < text.length; i++) {
+    const ch = text[i]!;
+    if (inString) {
+      if (escaped) {
+        escaped = false;
+      } else if (ch === '\\') {
+        escaped = true;
+      } else if (ch === '"') {
+        inString = false;
+      }
+      continue;
+    }
+    if (ch === '"') {
+      inString = true;
+    } else if (ch === '{') {
+      if (depth === 0) start = i;
+      depth += 1;
+    } else if (ch === '}') {
+      if (depth > 0) {
+        depth -= 1;
+        if (depth === 0 && start >= 0) {
+          results.push(text.slice(start, i + 1));
+          start = -1;
+        }
+      }
+    }
+  }
+  return results;
+}
+
+/** Parses a model reply as JSON, tolerating Markdown code fences, trailing prose, and extra objects. */
 export function parseJsonReply(text: string): unknown {
   const trimmed = text.trim();
   const fenced = /```(?:json)?\s*([\s\S]*?)```/.exec(trimmed);
@@ -85,9 +121,13 @@ export function parseJsonReply(text: string): unknown {
   try {
     return JSON.parse(candidate);
   } catch {
-    const start = candidate.indexOf('{');
-    const end = candidate.lastIndexOf('}');
-    if (start >= 0 && end > start) return JSON.parse(candidate.slice(start, end + 1));
+    for (const slice of extractBalancedJsonObjects(candidate)) {
+      try {
+        return JSON.parse(slice);
+      } catch {
+        // continue to next balanced object
+      }
+    }
     throw new Error('model reply is not valid JSON');
   }
 }
