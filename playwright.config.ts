@@ -17,15 +17,15 @@ export default defineConfig({
     viewport: { width: 390, height: 844 },
     isMobile: true,
     hasTouch: true,
-    browserName: 'chromium',
     headless: true,
-    permissions: ['clipboard-read', 'clipboard-write'],
   },
   projects: [
     {
       name: 'web-e2e',
       testDir: resolve(__dirname, 'web', 'e2e'),
       use: {
+        browserName: 'chromium',
+        permissions: ['clipboard-read', 'clipboard-write'],
         baseURL: `http://127.0.0.1:${WEB_E2E_PORT}`,
       },
     },
@@ -33,6 +33,16 @@ export default defineConfig({
       name: 'app-shell-e2e',
       testDir: resolve(__dirname, 'app', 'e2e'),
       use: {
+        browserName: 'chromium',
+        permissions: ['clipboard-read', 'clipboard-write'],
+        baseURL: `http://127.0.0.1:${APP_SHELL_PORT}`,
+      },
+    },
+    {
+      name: 'app-shell-e2e-webkit',
+      testDir: resolve(__dirname, 'app', 'e2e'),
+      use: {
+        browserName: 'webkit',
         baseURL: `http://127.0.0.1:${APP_SHELL_PORT}`,
       },
     },

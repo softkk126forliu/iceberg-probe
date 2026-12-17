@@ -88,16 +88,93 @@ function assertSafeRawUrl(rawUrl: string): void {
   }
 }
 
+const FORBIDDEN_APP_ORIGIN_SCHEMES = new Set([
+  'file:',
+  'data:',
+  'javascript:',
+  'blob:',
+  'about:',
+]);
+
+interface ParsedAppOrigin {
+  readonly raw: string;
+  readonly protocol: string;
+  readonly hostLower: string;
+  readonly standardOrigin: string | null;
+}
+
+function parseAppOrigin(rawOrigin: string): ParsedAppOrigin | null {
+  if (typeof rawOrigin !== 'string' || rawOrigin.length === 0) {
+    return null;
+  }
+  if (!/^[a-zA-Z][a-zA-Z\d+.-]*:\/\/[^/?#\s@]+$/.test(rawOrigin)) {
+    return null;
+  }
+
+  let parsed: URL;
+  try {
+    parsed = new URL(rawOrigin);
+  } catch {
+    return null;
+  }
+
+  if (
+    FORBIDDEN_APP_ORIGIN_SCHEMES.has(parsed.protocol) ||
+    parsed.host.length === 0 ||
+    parsed.username !== '' ||
+    parsed.password !== ''
+  ) {
+    return null;
+  }
+
+  return {
+    raw: rawOrigin,
+    protocol: parsed.protocol,
+    hostLower: parsed.host.toLowerCase(),
+    standardOrigin: parsed.origin !== 'null' ? parsed.origin : null,
+  };
+}
+
+function isSameAppOrigin(candidate: URL, appOrigin: ParsedAppOrigin): boolean {
+  if (candidate.username !== '' || candidate.password !== '') {
+    return false;
+  }
+  if (candidate.protocol !== appOrigin.protocol) {
+    return false;
+  }
+  if (appOrigin.standardOrigin !== null) {
+    return candidate.origin === appOrigin.standardOrigin;
+  }
+  return (
+    candidate.host.length > 0 &&
+    candidate.host.toLowerCase() === appOrigin.hostLower
+  );
+}
+
 function resolveDefaultAppOrigin(): string {
   if (
     typeof globalThis !== 'undefined' &&
     'location' in globalThis &&
-    globalThis.location &&
-    typeof globalThis.location.origin === 'string' &&
-    globalThis.location.origin !== 'null' &&
-    globalThis.location.origin.length > 0
+    globalThis.location
   ) {
-    return globalThis.location.origin;
+    const loc = globalThis.location;
+    if (
+      typeof loc.origin === 'string' &&
+      loc.origin !== 'null' &&
+      loc.origin.length > 0
+    ) {
+      return loc.origin;
+    }
+    // WKWebView custom schemes (e.g. `capacitor://localhost`) may expose an opaque
+    // `location.origin === 'null'` while still providing `protocol` + `host`.
+    if (
+      typeof loc.protocol === 'string' &&
+      loc.protocol.endsWith(':') &&
+      typeof loc.host === 'string' &&
+      loc.host.length > 0
+    ) {
+      return `${loc.protocol}//${loc.host}`;
+    }
   }
   return 'https://localhost';
 }
@@ -123,7 +200,10 @@ export function rewriteApiUrl(
     return null;
   }
 
-  const effectiveAppOrigin = currentAppOrigin ?? resolveDefaultAppOrigin();
+  const effectiveAppOrigin = parseAppOrigin(currentAppOrigin ?? resolveDefaultAppOrigin());
+  if (!effectiveAppOrigin) {
+    return null;
+  }
 
   // Case 1: Root-relative path (`/api/...`, `/assets/...`, `/`)
   if (rawUrl.startsWith('/')) {
@@ -142,34 +222,36 @@ export function rewriteApiUrl(
 
     let parsed: URL;
     try {
-      parsed = new URL(rawUrl, effectiveAppOrigin);
+      parsed = new URL(rawUrl, effectiveAppOrigin.raw);
     } catch {
       return null;
     }
 
-    if (parsed.origin !== effectiveAppOrigin || !parsed.pathname.startsWith('/api/')) {
+    if (!isSameAppOrigin(parsed, effectiveAppOrigin) || !parsed.pathname.startsWith('/api/')) {
       return null;
     }
 
     return `${validatedApiOrigin}${parsed.pathname}${parsed.search}`;
   }
 
-  // Case 2: Scheme-qualified absolute URL (`https://...`, `http://...`, `blob:...`, etc.)
+  // Case 2: Scheme-qualified absolute URL (`https://...`, `capacitor://...`, `http://...`, etc.)
   if (/^[a-zA-Z][a-zA-Z\d+.-]*:/.test(rawUrl)) {
     // Inspect raw pathname before `new URL` normalizes dot segments
     const schemeEnd = rawUrl.indexOf('://');
-    if (schemeEnd !== -1) {
-      const authorityAndRest = rawUrl.slice(schemeEnd + 3);
-      const slashIdx = authorityAndRest.indexOf('/');
-      if (slashIdx !== -1) {
-        const rest = authorityAndRest.slice(slashIdx);
-        const qIdx = rest.indexOf('?');
-        const hIdx = rest.indexOf('#');
-        const cutIdx = qIdx === -1 ? hIdx : hIdx === -1 ? qIdx : Math.min(qIdx, hIdx);
-        const rawPath = cutIdx === -1 ? rest : rest.slice(0, cutIdx);
-        if (/(?:^|\/)\.\.?(?:\/|$)/.test(rawPath)) {
-          throw new Error('Blocked unsafe URL: dot segment in absolute URL pathname');
-        }
+    if (schemeEnd === -1) {
+      return null;
+    }
+
+    const authorityAndRest = rawUrl.slice(schemeEnd + 3);
+    const slashIdx = authorityAndRest.indexOf('/');
+    if (slashIdx !== -1) {
+      const rest = authorityAndRest.slice(slashIdx);
+      const qIdx = rest.indexOf('?');
+      const hIdx = rest.indexOf('#');
+      const cutIdx = qIdx === -1 ? hIdx : hIdx === -1 ? qIdx : Math.min(qIdx, hIdx);
+      const rawPath = cutIdx === -1 ? rest : rest.slice(0, cutIdx);
+      if (/(?:^|\/)\.\.?(?:\/|$)/.test(rawPath)) {
+        throw new Error('Blocked unsafe URL: dot segment in absolute URL pathname');
       }
     }
 
@@ -181,7 +263,7 @@ export function rewriteApiUrl(
     }
 
     // Cross-origin absolute URLs MUST return `null` (§5.1 #3)
-    if (parsed.origin !== effectiveAppOrigin) {
+    if (!isSameAppOrigin(parsed, effectiveAppOrigin)) {
       return null;
     }
 

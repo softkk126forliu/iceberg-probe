@@ -268,3 +268,58 @@ test('§5.2 #4 (PR #11 Rework #5): unconditionally overrides caller Cache-Contro
   }
 });
 
+test('§5.2 iOS/WKWebView: nativeFetch under capacitor://localhost routes /api/* via CapacitorHttp and delegates cross-origin/assets to originalFetch', async () => {
+  const capturedCalls: CapacitorHttpRequestOptions[] = [];
+  const delegatedUrls: string[] = [];
+
+  const fetchFn = createNativeFetch({
+    apiOrigin: TEST_ORIGIN,
+    currentAppOrigin: 'capacitor://localhost',
+    originalFetch: async (input) => {
+      delegatedUrls.push(String(input));
+      return new Response('local-or-blocked', { status: 200 });
+    },
+    getHttpPlugin: () => ({
+      async request(opts) {
+        capturedCalls.push(opts);
+        return {
+          status: 200,
+          headers: { 'Content-Type': 'application/json' },
+          data: JSON.stringify({ via: 'capacitor-ios' }),
+        };
+      },
+    }),
+  });
+
+  const relRes = await fetchFn('/api/usage', {
+    headers: { Authorization: 'Bearer icb_ios_test' },
+  });
+  assert.equal(relRes.status, 200);
+  assert.deepEqual(await relRes.json(), { via: 'capacitor-ios' });
+
+  const absRes = await fetchFn('capacitor://localhost/api/probes?limit=5');
+  assert.equal(absRes.status, 200);
+
+  await fetchFn('/assets/main.js');
+  await fetchFn('capacitor://evil.example/api/usage', {
+    headers: { Authorization: 'Bearer icb_must_not_forward' },
+  });
+  await fetchFn('https://localhost/api/usage', {
+    headers: { Authorization: 'Bearer icb_must_not_forward' },
+  });
+
+  assert.deepEqual(
+    capturedCalls.map((c) => c.url),
+    [
+      `${TEST_ORIGIN}/api/usage`,
+      `${TEST_ORIGIN}/api/probes?limit=5`,
+    ],
+  );
+  assert.equal(capturedCalls[0]?.headers?.Authorization, 'Bearer icb_ios_test');
+  assert.deepEqual(delegatedUrls, [
+    '/assets/main.js',
+    'capacitor://evil.example/api/usage',
+    'https://localhost/api/usage',
+  ]);
+});
+
