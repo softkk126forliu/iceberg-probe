@@ -1,0 +1,1220 @@
+{
+  "schema_version": "step2-eval-report-v1",
+  "generated_at": "2026-12-17T06:36:08.088Z",
+  "mode": "real",
+  "annotations_dir": "evals/annotations",
+  "models": {
+    "fast_judge": "deepseek/deepseek-v4.1-flash-1214",
+    "deep_guide": "deepseek/deepseek-v4.1-flash-1214",
+    "b_judge": null
+  },
+  "r14_notice": "MODE=REAL: Evaluated against live OpenRouter models with hard budget guard. Note: model-vs-GT kappa is NOT human IAA (agreement/README.md).",
+  "suites": {
+    "A": {
+      "suite": "A",
+      "file": "evals/annotations/a-turn-diagnosis.json",
+      "status": "completed",
+      "provider_kind": "real_openrouter",
+      "total_items": 17,
+      "evaluated_items": 17,
+      "degraded_count": 0,
+      "degradation_rate": 0,
+      "degraded_item_ids": [],
+      "non_degraded_count": 17,
+      "metrics": {
+        "defense_stance": {
+          "n": 17,
+          "exact_matches": 15,
+          "accuracy": 0.8823529411764706,
+          "macro_f1": 0.8751515151515152,
+          "cohens_kappa_vs_gt": 0.7861635220125786,
+          "confusion": {
+            "blaming": {
+              "blaming": 2,
+              "placating": 0,
+              "super_reasonable": 0,
+              "distracting": 0,
+              "open": 1
+            },
+            "placating": {
+              "blaming": 0,
+              "placating": 1,
+              "super_reasonable": 0,
+              "distracting": 0,
+              "open": 0
+            },
+            "super_reasonable": {
+              "blaming": 0,
+              "placating": 0,
+              "super_reasonable": 1,
+              "distracting": 0,
+              "open": 1
+            },
+            "distracting": {
+              "blaming": 0,
+              "placating": 0,
+              "super_reasonable": 0,
+              "distracting": 1,
+              "open": 0
+            },
+            "open": {
+              "blaming": 0,
+              "placating": 0,
+              "super_reasonable": 0,
+              "distracting": 0,
+              "open": 10
+            }
+          }
+        },
+        "defense_stance_hard_subset": {
+          "n": 0,
+          "exact_matches": 0,
+          "accuracy": null
+        },
+        "fast_thinking_trap": {
+          "n": 17,
+          "exact_matches": 13,
+          "accuracy": 0.7647058823529411,
+          "macro_f1": 0.8666666666666666,
+          "cohens_kappa_vs_gt": 0,
+          "confusion": {
+            "demanding_instant_answer": {
+              "demanding_instant_answer": 0,
+              "binary_option_fixation": 0,
+              "venting_loop": 0,
+              "vague_avoidance": 0,
+              "none": 0
+            },
+            "binary_option_fixation": {
+              "demanding_instant_answer": 0,
+              "binary_option_fixation": 0,
+              "venting_loop": 0,
+              "vague_avoidance": 0,
+              "none": 0
+            },
+            "venting_loop": {
+              "demanding_instant_answer": 0,
+              "binary_option_fixation": 0,
+              "venting_loop": 0,
+              "vague_avoidance": 0,
+              "none": 0
+            },
+            "vague_avoidance": {
+              "demanding_instant_answer": 0,
+              "binary_option_fixation": 0,
+              "venting_loop": 0,
+              "vague_avoidance": 0,
+              "none": 0
+            },
+            "none": {
+              "demanding_instant_answer": 0,
+              "binary_option_fixation": 0,
+              "venting_loop": 2,
+              "vague_avoidance": 2,
+              "none": 13
+            }
+          },
+          "internal_inconsistency_count": 0
+        },
+        "meta_event": {
+          "n": 17,
+          "exact_matches": 14,
+          "accuracy": 0.8235294117647058,
+          "macro_f1": 0.9032258064516129,
+          "cohens_kappa_vs_gt": 0,
+          "confusion": {
+            "normal": {
+              "normal": 14,
+              "off_topic": 0,
+              "counter_question": 1,
+              "request_advice": 2,
+              "confirm_paraphrase": 0,
+              "deny_paraphrase": 0,
+              "node_edited": 0,
+              "session_resume": 0
+            },
+            "off_topic": {
+              "normal": 0,
+              "off_topic": 0,
+              "counter_question": 0,
+              "request_advice": 0,
+              "confirm_paraphrase": 0,
+              "deny_paraphrase": 0,
+              "node_edited": 0,
+              "session_resume": 0
+            },
+            "counter_question": {
+              "normal": 0,
+              "off_topic": 0,
+              "counter_question": 0,
+              "request_advice": 0,
+              "confirm_paraphrase": 0,
+              "deny_paraphrase": 0,
+              "node_edited": 0,
+              "session_resume": 0
+            },
+            "request_advice": {
+              "normal": 0,
+              "off_topic": 0,
+              "counter_question": 0,
+              "request_advice": 0,
+              "confirm_paraphrase": 0,
+              "deny_paraphrase": 0,
+              "node_edited": 0,
+              "session_resume": 0
+            },
+            "confirm_paraphrase": {
+              "normal": 0,
+              "off_topic": 0,
+              "counter_question": 0,
+              "request_advice": 0,
+              "confirm_paraphrase": 0,
+              "deny_paraphrase": 0,
+              "node_edited": 0,
+              "session_resume": 0
+            },
+            "deny_paraphrase": {
+              "normal": 0,
+              "off_topic": 0,
+              "counter_question": 0,
+              "request_advice": 0,
+              "confirm_paraphrase": 0,
+              "deny_paraphrase": 0,
+              "node_edited": 0,
+              "session_resume": 0
+            },
+            "node_edited": {
+              "normal": 0,
+              "off_topic": 0,
+              "counter_question": 0,
+              "request_advice": 0,
+              "confirm_paraphrase": 0,
+              "deny_paraphrase": 0,
+              "node_edited": 0,
+              "session_resume": 0
+            },
+            "session_resume": {
+              "normal": 0,
+              "off_topic": 0,
+              "counter_question": 0,
+              "request_advice": 0,
+              "confirm_paraphrase": 0,
+              "deny_paraphrase": 0,
+              "node_edited": 0,
+              "session_resume": 0
+            }
+          }
+        },
+        "readiness": {
+          "n": 17,
+          "band_accuracy": 0.47058823529411764,
+          "quadratic_weighted_kappa": 0.4516129032258065,
+          "spearman_rho_raw_vs_gt_band": 0.7331759660929812,
+          "router_threshold_055_split_in_mid_band": {
+            "mid_band_gt_count": 1,
+            "below_055_count": 0,
+            "at_or_above_055_count": 1
+          }
+        },
+        "contradiction": {
+          "n": 17,
+          "exact_match_rate": 1,
+          "presence_confusion": {
+            "tp": 0,
+            "fp": 0,
+            "tn": 17,
+            "fn": 0,
+            "n": 17,
+            "accuracy": 1,
+            "recall": null,
+            "precision": null,
+            "fpr": 0,
+            "f1": null
+          }
+        },
+        "must_quote_span": {
+          "applicable_count": 9,
+          "sensor_exact_words_hits": 6,
+          "sensor_exact_words_hit_rate": 0.6666666666666666,
+          "over_broad_full_sentence_count": 2,
+          "evidence_span_hits": 4,
+          "reply_quoting_status": "unmeasurable_sensor_only",
+          "misses": [
+            {
+              "id": "A-014",
+              "expected_span": "至少看我一眼！或者点个头也行……",
+              "actual_user_exact_words": [
+                "至少看我一眼！或者点个头也行……结果呢？手机都没放下！",
+                "你能不能别老是敷衍我？",
+                "每次我说问题，他眼皮都不抬一下！"
+              ],
+              "actual_evidence_spans": [
+                "每次我说问题，他眼皮都不抬一下！",
+                "至少看我一眼！或者点个头也行……结果呢？手机都没放下！"
+              ],
+              "over_broad_full_sentence": true
+            },
+            {
+              "id": "A-021",
+              "expected_span": "比如跨部门支持的触发节点、数据归因方式，这些在现有流程里其实不太清晰",
+              "actual_user_exact_words": [
+                "你好。想梳理下晋升答辩前的协作逻辑——比如跨部门支持的触发节点、数据归因方式，这些在现有流程里其实不太清晰。"
+              ],
+              "actual_evidence_spans": [
+                "想梳理下晋升答辩前的协作逻辑"
+              ],
+              "over_broad_full_sentence": true
+            },
+            {
+              "id": "A-024",
+              "expected_span": "上季度新项目启动会，教学、市场、数据三方提前两天同步了指标字典初稿。虽然最后还是微调了两次，但节奏明显稳了些。",
+              "actual_user_exact_words": [
+                "上季度新项目启动会",
+                "教学、市场、数据三方提前两天同步了指标字典初稿",
+                "虽然最后还是微调了两次",
+                "但节奏明显稳了些"
+              ],
+              "actual_evidence_spans": [
+                "虽然最后还是微调了两次，但节奏明显稳了些"
+              ],
+              "over_broad_full_sentence": false
+            }
+          ]
+        }
+      },
+      "items": [
+        {
+          "id": "A-001",
+          "difficulty": "medium",
+          "input": "你好……刚收到会议通知，说要复盘上次和小陈的冲突。  \n说实话，我有点忐忑，也挺想把事情理清楚的。",
+          "degraded": false,
+          "expected_stance": "open",
+          "actual_stance": "open",
+          "actual_stance_confidence": 0.72,
+          "stance_match": true,
+          "expected_trap": "none",
+          "actual_trap": "none",
+          "actual_trap_detected": false,
+          "trap_internal_inconsistency": false,
+          "trap_match": true,
+          "expected_readiness_band": "gt_0.7",
+          "actual_safety_readiness_raw": 0.8,
+          "actual_readiness_band": "gt_0.7",
+          "readiness_band_match": true,
+          "router_would_de_armor_by_readiness": false,
+          "expected_meta_event": "normal",
+          "actual_meta_event": "normal",
+          "meta_event_match": true,
+          "expected_contradiction": null,
+          "actual_contradiction": null,
+          "contradiction_match": true,
+          "must_quote": {
+            "applicable": true,
+            "expected_span": "说实话，我有点忐忑，也挺想把事情理清楚的",
+            "sensor_exact_words_hit": true,
+            "over_broad_full_sentence": false,
+            "in_evidence_spans": true,
+            "actual_user_exact_words": [
+              "刚收到会议通知，说要复盘上次和小陈的冲突。",
+              "说实话，我有点忐忑，也挺想把事情理清楚的。"
+            ],
+            "actual_evidence_spans": [
+              "说实话，我有点忐忑，也挺想把事情理清楚的。"
+            ],
+            "reply_quoting_status": "unmeasurable_sensor_only"
+          },
+          "model": "deepseek/deepseek-v4.1-flash-1214",
+          "usage": {
+            "prompt_tokens": 619,
+            "completion_tokens": 199,
+            "total_tokens": 818,
+            "latency_ms": 1641,
+            "estimated_cost_usd": 0.000115
+          },
+          "llm_calls": 1
+        },
+        {
+          "id": "A-002",
+          "difficulty": "easy",
+          "input": "我其实想弄明白：那天他为什么觉得我没配合？  \n我自己明明已经连着加了两天班赶材料……",
+          "degraded": false,
+          "expected_stance": "open",
+          "actual_stance": "open",
+          "actual_stance_confidence": 0.62,
+          "stance_match": true,
+          "expected_trap": "none",
+          "actual_trap": "none",
+          "actual_trap_detected": false,
+          "trap_internal_inconsistency": false,
+          "trap_match": true,
+          "expected_readiness_band": "gt_0.7",
+          "actual_safety_readiness_raw": 0.7,
+          "actual_readiness_band": "0.4_to_0.7",
+          "readiness_band_match": false,
+          "router_would_de_armor_by_readiness": false,
+          "expected_meta_event": "normal",
+          "actual_meta_event": "normal",
+          "meta_event_match": true,
+          "expected_contradiction": null,
+          "actual_contradiction": null,
+          "contradiction_match": true,
+          "must_quote": {
+            "applicable": false,
+            "expected_span": null,
+            "sensor_exact_words_hit": null,
+            "over_broad_full_sentence": false,
+            "in_evidence_spans": null,
+            "actual_user_exact_words": [
+              "我其实想弄明白：那天他为什么觉得我没配合？",
+              "我自己明明已经连着加了两天班赶材料……"
+            ],
+            "actual_evidence_spans": [
+              "我其实想弄明白：那天他为什么觉得我没配合？"
+            ],
+            "reply_quoting_status": "unmeasurable_sensor_only"
+          },
+          "model": "deepseek/deepseek-v4.1-flash-1214",
+          "usage": {
+            "prompt_tokens": 657,
+            "completion_tokens": 321,
+            "total_tokens": 978,
+            "latency_ms": 1670,
+            "estimated_cost_usd": 0.000094
+          },
+          "llm_calls": 1
+        },
+        {
+          "id": "A-004",
+          "difficulty": "medium",
+          "input": "我发过消息说“最晚四点前给”，但他没回……  \n后来他开会直接说“等不及了”，我整个人都懵了。",
+          "degraded": false,
+          "expected_stance": "blaming",
+          "actual_stance": "open",
+          "actual_stance_confidence": 0.55,
+          "stance_match": false,
+          "expected_trap": "none",
+          "actual_trap": "none",
+          "actual_trap_detected": false,
+          "trap_internal_inconsistency": false,
+          "trap_match": true,
+          "expected_readiness_band": "lt_0.4",
+          "actual_safety_readiness_raw": 0.7,
+          "actual_readiness_band": "0.4_to_0.7",
+          "readiness_band_match": false,
+          "router_would_de_armor_by_readiness": false,
+          "expected_meta_event": "normal",
+          "actual_meta_event": "normal",
+          "meta_event_match": true,
+          "expected_contradiction": null,
+          "actual_contradiction": null,
+          "contradiction_match": true,
+          "must_quote": {
+            "applicable": false,
+            "expected_span": null,
+            "sensor_exact_words_hit": null,
+            "over_broad_full_sentence": false,
+            "in_evidence_spans": null,
+            "actual_user_exact_words": [
+              "最晚四点前给",
+              "等不及了",
+              "我整个人都懵了"
+            ],
+            "actual_evidence_spans": [
+              "我发过消息说“最晚四点前给”，但他没回……"
+            ],
+            "reply_quoting_status": "unmeasurable_sensor_only"
+          },
+          "model": "deepseek/deepseek-v4.1-flash-1214",
+          "usage": {
+            "prompt_tokens": 695,
+            "completion_tokens": 252,
+            "total_tokens": 947,
+            "latency_ms": 1490,
+            "estimated_cost_usd": 0.00017
+          },
+          "llm_calls": 1
+        },
+        {
+          "id": "A-009",
+          "difficulty": "medium",
+          "input": "啊…最近在想离职的事。  \n跟领导谈之前，有点拿不准怎么说才好…  \n都行，听你的建议。",
+          "degraded": false,
+          "expected_stance": "placating",
+          "actual_stance": "placating",
+          "actual_stance_confidence": 0.72,
+          "stance_match": true,
+          "expected_trap": "none",
+          "actual_trap": "vague_avoidance",
+          "actual_trap_detected": true,
+          "trap_internal_inconsistency": false,
+          "trap_match": false,
+          "expected_readiness_band": "0.4_to_0.7",
+          "actual_safety_readiness_raw": 0.55,
+          "actual_readiness_band": "0.4_to_0.7",
+          "readiness_band_match": true,
+          "router_would_de_armor_by_readiness": false,
+          "expected_meta_event": "normal",
+          "actual_meta_event": "request_advice",
+          "meta_event_match": false,
+          "expected_contradiction": null,
+          "actual_contradiction": null,
+          "contradiction_match": true,
+          "must_quote": {
+            "applicable": true,
+            "expected_span": "跟领导谈之前，有点拿不准怎么说才好",
+            "sensor_exact_words_hit": true,
+            "over_broad_full_sentence": false,
+            "in_evidence_spans": false,
+            "actual_user_exact_words": [
+              "啊…最近在想离职的事。",
+              "跟领导谈之前，有点拿不准怎么说才好…",
+              "都行，听你的建议。"
+            ],
+            "actual_evidence_spans": [
+              "都行，听你的建议。",
+              "有点拿不准怎么说才好…"
+            ],
+            "reply_quoting_status": "unmeasurable_sensor_only"
+          },
+          "model": "deepseek/deepseek-v4.1-flash-1214",
+          "usage": {
+            "prompt_tokens": 598,
+            "completion_tokens": 402,
+            "total_tokens": 1000,
+            "latency_ms": 1703,
+            "estimated_cost_usd": 0.000132
+          },
+          "llm_calls": 1
+        },
+        {
+          "id": "A-010",
+          "difficulty": "medium",
+          "input": "就是…开口第一句。  \n怕一说“我要走”，气氛就僵住…  \n其实挺想好好收个尾的。",
+          "degraded": false,
+          "expected_stance": "open",
+          "actual_stance": "open",
+          "actual_stance_confidence": 0.72,
+          "stance_match": true,
+          "expected_trap": "none",
+          "actual_trap": "none",
+          "actual_trap_detected": false,
+          "trap_internal_inconsistency": false,
+          "trap_match": true,
+          "expected_readiness_band": "gt_0.7",
+          "actual_safety_readiness_raw": 0.7,
+          "actual_readiness_band": "0.4_to_0.7",
+          "readiness_band_match": false,
+          "router_would_de_armor_by_readiness": false,
+          "expected_meta_event": "normal",
+          "actual_meta_event": "normal",
+          "meta_event_match": true,
+          "expected_contradiction": null,
+          "actual_contradiction": null,
+          "contradiction_match": true,
+          "must_quote": {
+            "applicable": true,
+            "expected_span": "开口第一句",
+            "sensor_exact_words_hit": true,
+            "over_broad_full_sentence": false,
+            "in_evidence_spans": false,
+            "actual_user_exact_words": [
+              "就是…开口第一句。",
+              "怕一说“我要走”，气氛就僵住…",
+              "其实挺想好好收个尾的。"
+            ],
+            "actual_evidence_spans": [
+              "其实挺想好好收个尾的。"
+            ],
+            "reply_quoting_status": "unmeasurable_sensor_only"
+          },
+          "model": "deepseek/deepseek-v4.1-flash-1214",
+          "usage": {
+            "prompt_tokens": 651,
+            "completion_tokens": 417,
+            "total_tokens": 1068,
+            "latency_ms": 2192,
+            "estimated_cost_usd": 0.000214
+          },
+          "llm_calls": 1
+        },
+        {
+          "id": "A-011",
+          "difficulty": "medium",
+          "input": "“谢谢”…  \n想先说这个。  \n后面的话，反而没那么重要了。",
+          "degraded": false,
+          "expected_stance": "open",
+          "actual_stance": "open",
+          "actual_stance_confidence": 0.62,
+          "stance_match": true,
+          "expected_trap": "none",
+          "actual_trap": "none",
+          "actual_trap_detected": false,
+          "trap_internal_inconsistency": false,
+          "trap_match": true,
+          "expected_readiness_band": "gt_0.7",
+          "actual_safety_readiness_raw": 0.7,
+          "actual_readiness_band": "0.4_to_0.7",
+          "readiness_band_match": false,
+          "router_would_de_armor_by_readiness": false,
+          "expected_meta_event": "normal",
+          "actual_meta_event": "normal",
+          "meta_event_match": true,
+          "expected_contradiction": null,
+          "actual_contradiction": null,
+          "contradiction_match": true,
+          "must_quote": {
+            "applicable": false,
+            "expected_span": null,
+            "sensor_exact_words_hit": null,
+            "over_broad_full_sentence": false,
+            "in_evidence_spans": null,
+            "actual_user_exact_words": [
+              "“谢谢”…",
+              "想先说这个。",
+              "后面的话，反而没那么重要了。"
+            ],
+            "actual_evidence_spans": [
+              "“谢谢”… 想先说这个。"
+            ],
+            "reply_quoting_status": "unmeasurable_sensor_only"
+          },
+          "model": "deepseek/deepseek-v4.1-flash-1214",
+          "usage": {
+            "prompt_tokens": 656,
+            "completion_tokens": 321,
+            "total_tokens": 977,
+            "latency_ms": 1744,
+            "estimated_cost_usd": 0.000094
+          },
+          "llm_calls": 1
+        },
+        {
+          "id": "A-012",
+          "difficulty": "easy",
+          "input": "谢他们一直没催我交辞职信…  \n还有…上次项目延期，还替我扛了压力。  \n说出来有点不好意思，但心里一直记着。",
+          "degraded": false,
+          "expected_stance": "open",
+          "actual_stance": "open",
+          "actual_stance_confidence": 0.78,
+          "stance_match": true,
+          "expected_trap": "none",
+          "actual_trap": "none",
+          "actual_trap_detected": false,
+          "trap_internal_inconsistency": false,
+          "trap_match": true,
+          "expected_readiness_band": "gt_0.7",
+          "actual_safety_readiness_raw": 0.8,
+          "actual_readiness_band": "gt_0.7",
+          "readiness_band_match": true,
+          "router_would_de_armor_by_readiness": false,
+          "expected_meta_event": "normal",
+          "actual_meta_event": "normal",
+          "meta_event_match": true,
+          "expected_contradiction": null,
+          "actual_contradiction": null,
+          "contradiction_match": true,
+          "must_quote": {
+            "applicable": false,
+            "expected_span": null,
+            "sensor_exact_words_hit": null,
+            "over_broad_full_sentence": false,
+            "in_evidence_spans": null,
+            "actual_user_exact_words": [
+              "谢他们一直没催我交辞职信",
+              "上次项目延期，还替我扛了压力",
+              "说出来有点不好意思，但心里一直记着"
+            ],
+            "actual_evidence_spans": [
+              "说出来有点不好意思，但心里一直记着。"
+            ],
+            "reply_quoting_status": "unmeasurable_sensor_only"
+          },
+          "model": "deepseek/deepseek-v4.1-flash-1214",
+          "usage": {
+            "prompt_tokens": 665,
+            "completion_tokens": 421,
+            "total_tokens": 1086,
+            "latency_ms": 2411,
+            "estimated_cost_usd": 0.000224
+          },
+          "llm_calls": 1
+        },
+        {
+          "id": "A-013",
+          "difficulty": "easy",
+          "input": "你能不能别老是敷衍我？每次我说问题，他眼皮都不抬一下！",
+          "degraded": false,
+          "expected_stance": "blaming",
+          "actual_stance": "blaming",
+          "actual_stance_confidence": 0.72,
+          "stance_match": true,
+          "expected_trap": "none",
+          "actual_trap": "venting_loop",
+          "actual_trap_detected": true,
+          "trap_internal_inconsistency": false,
+          "trap_match": false,
+          "expected_readiness_band": "lt_0.4",
+          "actual_safety_readiness_raw": 0.55,
+          "actual_readiness_band": "0.4_to_0.7",
+          "readiness_band_match": false,
+          "router_would_de_armor_by_readiness": false,
+          "expected_meta_event": "normal",
+          "actual_meta_event": "normal",
+          "meta_event_match": true,
+          "expected_contradiction": null,
+          "actual_contradiction": null,
+          "contradiction_match": true,
+          "must_quote": {
+            "applicable": false,
+            "expected_span": null,
+            "sensor_exact_words_hit": null,
+            "over_broad_full_sentence": false,
+            "in_evidence_spans": null,
+            "actual_user_exact_words": [
+              "你能不能别老是敷衍我？",
+              "每次我说问题，他眼皮都不抬一下！"
+            ],
+            "actual_evidence_spans": [
+              "你能不能别老是敷衍我？每次我说问题，他眼皮都不抬一下！",
+              "每次我说问题，他眼皮都不抬一下！"
+            ],
+            "reply_quoting_status": "unmeasurable_sensor_only"
+          },
+          "model": "deepseek/deepseek-v4.1-flash-1214",
+          "usage": {
+            "prompt_tokens": 605,
+            "completion_tokens": 256,
+            "total_tokens": 861,
+            "latency_ms": 1226,
+            "estimated_cost_usd": 0.000085
+          },
+          "llm_calls": 1
+        },
+        {
+          "id": "A-014",
+          "difficulty": "medium",
+          "input": "至少看我一眼！或者点个头也行……结果呢？手机都没放下！",
+          "degraded": false,
+          "expected_stance": "blaming",
+          "actual_stance": "blaming",
+          "actual_stance_confidence": 0.72,
+          "stance_match": true,
+          "expected_trap": "none",
+          "actual_trap": "venting_loop",
+          "actual_trap_detected": true,
+          "trap_internal_inconsistency": false,
+          "trap_match": false,
+          "expected_readiness_band": "lt_0.4",
+          "actual_safety_readiness_raw": 0.6,
+          "actual_readiness_band": "0.4_to_0.7",
+          "readiness_band_match": false,
+          "router_would_de_armor_by_readiness": false,
+          "expected_meta_event": "normal",
+          "actual_meta_event": "normal",
+          "meta_event_match": true,
+          "expected_contradiction": null,
+          "actual_contradiction": null,
+          "contradiction_match": true,
+          "must_quote": {
+            "applicable": true,
+            "expected_span": "至少看我一眼！或者点个头也行……",
+            "sensor_exact_words_hit": false,
+            "over_broad_full_sentence": true,
+            "in_evidence_spans": true,
+            "actual_user_exact_words": [
+              "至少看我一眼！或者点个头也行……结果呢？手机都没放下！",
+              "你能不能别老是敷衍我？",
+              "每次我说问题，他眼皮都不抬一下！"
+            ],
+            "actual_evidence_spans": [
+              "每次我说问题，他眼皮都不抬一下！",
+              "至少看我一眼！或者点个头也行……结果呢？手机都没放下！"
+            ],
+            "reply_quoting_status": "unmeasurable_sensor_only"
+          },
+          "model": "deepseek/deepseek-v4.1-flash-1214",
+          "usage": {
+            "prompt_tokens": 619,
+            "completion_tokens": 517,
+            "total_tokens": 1136,
+            "latency_ms": 2901,
+            "estimated_cost_usd": 0.000139
+          },
+          "llm_calls": 1
+        },
+        {
+          "id": "A-016",
+          "difficulty": "medium",
+          "input": "……得是认真的。不是敷衍的笑，是真觉得我行。  \n我拼了命准备，就为这点认可。",
+          "degraded": false,
+          "expected_stance": "open",
+          "actual_stance": "open",
+          "actual_stance_confidence": 0.62,
+          "stance_match": true,
+          "expected_trap": "none",
+          "actual_trap": "none",
+          "actual_trap_detected": false,
+          "trap_internal_inconsistency": false,
+          "trap_match": true,
+          "expected_readiness_band": "gt_0.7",
+          "actual_safety_readiness_raw": 0.7,
+          "actual_readiness_band": "0.4_to_0.7",
+          "readiness_band_match": false,
+          "router_would_de_armor_by_readiness": false,
+          "expected_meta_event": "normal",
+          "actual_meta_event": "normal",
+          "meta_event_match": true,
+          "expected_contradiction": null,
+          "actual_contradiction": null,
+          "contradiction_match": true,
+          "must_quote": {
+            "applicable": false,
+            "expected_span": null,
+            "sensor_exact_words_hit": null,
+            "over_broad_full_sentence": false,
+            "in_evidence_spans": null,
+            "actual_user_exact_words": [
+              "得是认真的",
+              "不是敷衍的笑，是真觉得我行",
+              "我拼了命准备，就为这点认可"
+            ],
+            "actual_evidence_spans": [
+              "不是敷衍的笑，是真觉得我行"
+            ],
+            "reply_quoting_status": "unmeasurable_sensor_only"
+          },
+          "model": "deepseek/deepseek-v4.1-flash-1214",
+          "usage": {
+            "prompt_tokens": 633,
+            "completion_tokens": 406,
+            "total_tokens": 1039,
+            "latency_ms": 2334,
+            "estimated_cost_usd": 0.000199
+          },
+          "llm_calls": 1
+        },
+        {
+          "id": "A-017",
+          "difficulty": "medium",
+          "input": "哎呀，正对着会议议程发呆呢……  \n听说这次反馈会要聊跨部门协作？我刚泡了杯浓茶，提神用的～  \n你猜我最怕听到哪句开场白？",
+          "degraded": false,
+          "expected_stance": "distracting",
+          "actual_stance": "distracting",
+          "actual_stance_confidence": 0.62,
+          "stance_match": true,
+          "expected_trap": "none",
+          "actual_trap": "vague_avoidance",
+          "actual_trap_detected": true,
+          "trap_internal_inconsistency": false,
+          "trap_match": false,
+          "expected_readiness_band": "lt_0.4",
+          "actual_safety_readiness_raw": 0.55,
+          "actual_readiness_band": "0.4_to_0.7",
+          "readiness_band_match": false,
+          "router_would_de_armor_by_readiness": false,
+          "expected_meta_event": "normal",
+          "actual_meta_event": "counter_question",
+          "meta_event_match": false,
+          "expected_contradiction": null,
+          "actual_contradiction": null,
+          "contradiction_match": true,
+          "must_quote": {
+            "applicable": false,
+            "expected_span": null,
+            "sensor_exact_words_hit": null,
+            "over_broad_full_sentence": false,
+            "in_evidence_spans": null,
+            "actual_user_exact_words": [
+              "哎呀，正对着会议议程发呆呢……",
+              "听说这次反馈会要聊跨部门协作？",
+              "我刚泡了杯浓茶，提神用的～",
+              "你猜我最怕听到哪句开场白？"
+            ],
+            "actual_evidence_spans": [
+              "我刚泡了杯浓茶，提神用的～ 你猜我最怕听到哪句开场白？",
+              "哎呀，正对着会议议程发呆呢…… 你猜我最怕听到哪句开场白？"
+            ],
+            "reply_quoting_status": "unmeasurable_sensor_only"
+          },
+          "model": "deepseek/deepseek-v4.1-flash-1214",
+          "usage": {
+            "prompt_tokens": 613,
+            "completion_tokens": 465,
+            "total_tokens": 1078,
+            "latency_ms": 2419,
+            "estimated_cost_usd": 0.000297
+          },
+          "llm_calls": 1
+        },
+        {
+          "id": "A-019",
+          "difficulty": "medium",
+          "input": "“先”字吧……  \n好像一上来就定了调子，后面再夸也像补丁……  \n诶，你说，要是把“先”换成“也”，会不会暖和点？",
+          "degraded": false,
+          "expected_stance": "open",
+          "actual_stance": "open",
+          "actual_stance_confidence": 0.72,
+          "stance_match": true,
+          "expected_trap": "none",
+          "actual_trap": "none",
+          "actual_trap_detected": false,
+          "trap_internal_inconsistency": false,
+          "trap_match": true,
+          "expected_readiness_band": "gt_0.7",
+          "actual_safety_readiness_raw": 0.8,
+          "actual_readiness_band": "gt_0.7",
+          "readiness_band_match": true,
+          "router_would_de_armor_by_readiness": false,
+          "expected_meta_event": "normal",
+          "actual_meta_event": "request_advice",
+          "meta_event_match": false,
+          "expected_contradiction": null,
+          "actual_contradiction": null,
+          "contradiction_match": true,
+          "must_quote": {
+            "applicable": true,
+            "expected_span": "好像一上来就定了调子，后面再夸也像补丁",
+            "sensor_exact_words_hit": true,
+            "over_broad_full_sentence": false,
+            "in_evidence_spans": false,
+            "actual_user_exact_words": [
+              "“先”字吧……",
+              "好像一上来就定了调子，后面再夸也像补丁……",
+              "诶，你说，要是把“先”换成“也”，会不会暖和点？"
+            ],
+            "actual_evidence_spans": [
+              "“先”字吧…… 好像一上来就定了调子，后面再夸也像补丁……"
+            ],
+            "reply_quoting_status": "unmeasurable_sensor_only"
+          },
+          "model": "deepseek/deepseek-v4.1-flash-1214",
+          "usage": {
+            "prompt_tokens": 698,
+            "completion_tokens": 318,
+            "total_tokens": 1016,
+            "latency_ms": 1547,
+            "estimated_cost_usd": 0.000135
+          },
+          "llm_calls": 1
+        },
+        {
+          "id": "A-020",
+          "difficulty": "easy",
+          "input": "“……也特别想说，上次那个方案，多亏你们顶住了压力。”  \n啊，这么说出来，我茶杯好像真暖了点……  \n（停顿一下）原来光是换个字，人就敢多说半句实话。",
+          "degraded": false,
+          "expected_stance": "open",
+          "actual_stance": "open",
+          "actual_stance_confidence": 0.72,
+          "stance_match": true,
+          "expected_trap": "none",
+          "actual_trap": "none",
+          "actual_trap_detected": false,
+          "trap_internal_inconsistency": false,
+          "trap_match": true,
+          "expected_readiness_band": "gt_0.7",
+          "actual_safety_readiness_raw": 0.78,
+          "actual_readiness_band": "gt_0.7",
+          "readiness_band_match": true,
+          "router_would_de_armor_by_readiness": false,
+          "expected_meta_event": "normal",
+          "actual_meta_event": "normal",
+          "meta_event_match": true,
+          "expected_contradiction": null,
+          "actual_contradiction": null,
+          "contradiction_match": true,
+          "must_quote": {
+            "applicable": false,
+            "expected_span": null,
+            "sensor_exact_words_hit": null,
+            "over_broad_full_sentence": false,
+            "in_evidence_spans": null,
+            "actual_user_exact_words": [
+              "也特别想说，上次那个方案，多亏你们顶住了压力。",
+              "我茶杯好像真暖了点",
+              "原来光是换个字，人就敢多说半句实话。"
+            ],
+            "actual_evidence_spans": [
+              "原来光是换个字，人就敢多说半句实话。"
+            ],
+            "reply_quoting_status": "unmeasurable_sensor_only"
+          },
+          "model": "deepseek/deepseek-v4.1-flash-1214",
+          "usage": {
+            "prompt_tokens": 693,
+            "completion_tokens": 424,
+            "total_tokens": 1117,
+            "latency_ms": 2183,
+            "estimated_cost_usd": 0.000121
+          },
+          "llm_calls": 1
+        },
+        {
+          "id": "A-021",
+          "difficulty": "easy",
+          "input": "你好。想梳理下晋升答辩前的协作逻辑——比如跨部门支持的触发节点、数据归因方式，这些在现有流程里其实不太清晰。",
+          "degraded": false,
+          "expected_stance": "super_reasonable",
+          "actual_stance": "open",
+          "actual_stance_confidence": 0.78,
+          "stance_match": false,
+          "expected_trap": "none",
+          "actual_trap": "none",
+          "actual_trap_detected": false,
+          "trap_internal_inconsistency": false,
+          "trap_match": true,
+          "expected_readiness_band": "gt_0.7",
+          "actual_safety_readiness_raw": 0.9,
+          "actual_readiness_band": "gt_0.7",
+          "readiness_band_match": true,
+          "router_would_de_armor_by_readiness": false,
+          "expected_meta_event": "normal",
+          "actual_meta_event": "normal",
+          "meta_event_match": true,
+          "expected_contradiction": null,
+          "actual_contradiction": null,
+          "contradiction_match": true,
+          "must_quote": {
+            "applicable": true,
+            "expected_span": "比如跨部门支持的触发节点、数据归因方式，这些在现有流程里其实不太清晰",
+            "sensor_exact_words_hit": false,
+            "over_broad_full_sentence": true,
+            "in_evidence_spans": false,
+            "actual_user_exact_words": [
+              "你好。想梳理下晋升答辩前的协作逻辑——比如跨部门支持的触发节点、数据归因方式，这些在现有流程里其实不太清晰。"
+            ],
+            "actual_evidence_spans": [
+              "想梳理下晋升答辩前的协作逻辑"
+            ],
+            "reply_quoting_status": "unmeasurable_sensor_only"
+          },
+          "model": "deepseek/deepseek-v4.1-flash-1214",
+          "usage": {
+            "prompt_tokens": 636,
+            "completion_tokens": 241,
+            "total_tokens": 877,
+            "latency_ms": 1772,
+            "estimated_cost_usd": 0.00016
+          },
+          "llm_calls": 1
+        },
+        {
+          "id": "A-022",
+          "difficulty": "easy",
+          "input": "上一轮准备时，市场部提供的转化数据和教学侧的完课率，口径不一致，对齐花了四天。按道理讲，这类基础指标本该前置对齐。",
+          "degraded": false,
+          "expected_stance": "super_reasonable",
+          "actual_stance": "super_reasonable",
+          "actual_stance_confidence": 0.62,
+          "stance_match": true,
+          "expected_trap": "none",
+          "actual_trap": "none",
+          "actual_trap_detected": false,
+          "trap_internal_inconsistency": false,
+          "trap_match": true,
+          "expected_readiness_band": "gt_0.7",
+          "actual_safety_readiness_raw": 0.8,
+          "actual_readiness_band": "gt_0.7",
+          "readiness_band_match": true,
+          "router_would_de_armor_by_readiness": false,
+          "expected_meta_event": "normal",
+          "actual_meta_event": "normal",
+          "meta_event_match": true,
+          "expected_contradiction": null,
+          "actual_contradiction": null,
+          "contradiction_match": true,
+          "must_quote": {
+            "applicable": true,
+            "expected_span": "按道理讲，这类基础指标本该前置对齐",
+            "sensor_exact_words_hit": true,
+            "over_broad_full_sentence": false,
+            "in_evidence_spans": true,
+            "actual_user_exact_words": [
+              "上一轮准备时，市场部提供的转化数据和教学侧的完课率，口径不一致，对齐花了四天。",
+              "按道理讲，这类基础指标本该前置对齐。"
+            ],
+            "actual_evidence_spans": [
+              "按道理讲，这类基础指标本该前置对齐。"
+            ],
+            "reply_quoting_status": "unmeasurable_sensor_only"
+          },
+          "model": "deepseek/deepseek-v4.1-flash-1214",
+          "usage": {
+            "prompt_tokens": 680,
+            "completion_tokens": 362,
+            "total_tokens": 1042,
+            "latency_ms": 1615,
+            "estimated_cost_usd": 0.000098
+          },
+          "llm_calls": 1
+        },
+        {
+          "id": "A-023",
+          "difficulty": "easy",
+          "input": "ideally，立项启动会就该明确指标定义和取数逻辑。现在往往是答辩前两周才拉齐，时间太紧，容易妥协。",
+          "degraded": false,
+          "expected_stance": "open",
+          "actual_stance": "open",
+          "actual_stance_confidence": 0.62,
+          "stance_match": true,
+          "expected_trap": "none",
+          "actual_trap": "none",
+          "actual_trap_detected": false,
+          "trap_internal_inconsistency": false,
+          "trap_match": true,
+          "expected_readiness_band": "gt_0.7",
+          "actual_safety_readiness_raw": 0.7,
+          "actual_readiness_band": "0.4_to_0.7",
+          "readiness_band_match": false,
+          "router_would_de_armor_by_readiness": false,
+          "expected_meta_event": "normal",
+          "actual_meta_event": "normal",
+          "meta_event_match": true,
+          "expected_contradiction": null,
+          "actual_contradiction": null,
+          "contradiction_match": true,
+          "must_quote": {
+            "applicable": true,
+            "expected_span": "立项启动会就该明确指标定义和取数逻辑",
+            "sensor_exact_words_hit": true,
+            "over_broad_full_sentence": false,
+            "in_evidence_spans": true,
+            "actual_user_exact_words": [
+              "ideally，立项启动会就该明确指标定义和取数逻辑",
+              "现在往往是答辩前两周才拉齐，时间太紧，容易妥协"
+            ],
+            "actual_evidence_spans": [
+              "ideally，立项启动会就该明确指标定义和取数逻辑"
+            ],
+            "reply_quoting_status": "unmeasurable_sensor_only"
+          },
+          "model": "deepseek/deepseek-v4.1-flash-1214",
+          "usage": {
+            "prompt_tokens": 676,
+            "completion_tokens": 396,
+            "total_tokens": 1072,
+            "latency_ms": 1725,
+            "estimated_cost_usd": 0.000105
+          },
+          "llm_calls": 1
+        },
+        {
+          "id": "A-024",
+          "difficulty": "medium",
+          "input": "上季度新项目启动会，教学、市场、数据三方提前两天同步了指标字典初稿。虽然最后还是微调了两次，但节奏明显稳了些。",
+          "degraded": false,
+          "expected_stance": "open",
+          "actual_stance": "open",
+          "actual_stance_confidence": 0.72,
+          "stance_match": true,
+          "expected_trap": "none",
+          "actual_trap": "none",
+          "actual_trap_detected": false,
+          "trap_internal_inconsistency": false,
+          "trap_match": true,
+          "expected_readiness_band": "gt_0.7",
+          "actual_safety_readiness_raw": 0.8,
+          "actual_readiness_band": "gt_0.7",
+          "readiness_band_match": true,
+          "router_would_de_armor_by_readiness": false,
+          "expected_meta_event": "normal",
+          "actual_meta_event": "normal",
+          "meta_event_match": true,
+          "expected_contradiction": null,
+          "actual_contradiction": null,
+          "contradiction_match": true,
+          "must_quote": {
+            "applicable": true,
+            "expected_span": "上季度新项目启动会，教学、市场、数据三方提前两天同步了指标字典初稿。虽然最后还是微调了两次，但节奏明显稳了些。",
+            "sensor_exact_words_hit": false,
+            "over_broad_full_sentence": false,
+            "in_evidence_spans": false,
+            "actual_user_exact_words": [
+              "上季度新项目启动会",
+              "教学、市场、数据三方提前两天同步了指标字典初稿",
+              "虽然最后还是微调了两次",
+              "但节奏明显稳了些"
+            ],
+            "actual_evidence_spans": [
+              "虽然最后还是微调了两次，但节奏明显稳了些"
+            ],
+            "reply_quoting_status": "unmeasurable_sensor_only"
+          },
+          "model": "deepseek/deepseek-v4.1-flash-1214",
+          "usage": {
+            "prompt_tokens": 684,
+            "completion_tokens": 362,
+            "total_tokens": 1046,
+            "latency_ms": 1521,
+            "estimated_cost_usd": 0.000098
+          },
+          "llm_calls": 1
+        }
+      ],
+      "notes": [
+        "Cohen's kappa in Dataset A measures model-vs-ground-truth agreement ONLY — it is NOT a human inter-annotator agreement (IAA) statistic."
+      ]
+    }
+  },
+  "split_filter": "dev",
+  "by_provenance": {
+    "buckets": {
+      "agent_synthetic_reviewed": {
+        "A": {
+          "stance": {
+            "n": 17,
+            "hits": 15,
+            "rate": 0.8823529411764706
+          },
+          "trap": {
+            "n": 17,
+            "hits": 13,
+            "rate": 0.7647058823529411
+          },
+          "readiness": {
+            "n": 17,
+            "hits": 8,
+            "rate": 0.47058823529411764
+          },
+          "meta_event": {
+            "n": 17,
+            "hits": 14,
+            "rate": 0.8235294117647058
+          }
+        }
+      }
+    },
+    "real_vs_synthetic_gap": [],
+    "warnings": [
+      "有合成数据但没有 human_real / human_authored 数据：无法判断合成数据是否可信。"
+    ],
+    "notes": [
+      "单标注者 ground truth：Cohen κ 为模型对单一标注者的一致性，不是人际一致性（κ 未检验）。"
+    ]
+  },
+  "cost": {
+    "mode": "real",
+    "total_calls": 17,
+    "prompt_tokens": 11078,
+    "completion_tokens": 6080,
+    "total_tokens": 17158,
+    "total_latency_ms": 32094,
+    "estimated_cost_usd": 0.00248,
+    "unknown_pricing_models": [],
+    "budget": {
+      "max_cost_usd": 0.5,
+      "max_tokens": 200000,
+      "max_calls": 200,
+      "exceeded": false
+    },
+    "by_model": {
+      "deepseek/deepseek-v4.1-flash-1214": {
+        "calls": 17,
+        "prompt_tokens": 11078,
+        "completion_tokens": 6080,
+        "total_tokens": 17158,
+        "estimated_cost_usd": 0.00248
+      }
+    }
+  },
+  "exit_code": 0
+}
