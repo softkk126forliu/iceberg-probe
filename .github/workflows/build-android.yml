@@ -49,10 +49,10 @@ jobs:
           ICEBERG_API_ORIGIN: ${{ vars.ICEBERG_API_ORIGIN || 'https://api.iceberg-probe.example' }}
         run: npm run verify
 
-      - name: Install Playwright Chromium
-        run: npx playwright install --with-deps chromium
+      - name: Install Playwright Chromium & WebKit
+        run: npx playwright install --with-deps chromium webkit
 
-      - name: Run Playwright E2E (4a + 4b + App Shell)
+      - name: Run Playwright E2E (4a + 4b + App Shell Chromium & WebKit)
         run: npx playwright test
 
   android:

@@ -132,3 +132,121 @@ test('§5.1 #5: validateApiOrigin & rewriteApiUrl strictly reject http://, paths
     );
   }
 });
+
+test('§5.1 iOS/WKWebView custom app schemes (capacitor://localhost): rewrites same-origin /api/* and blocks cross-origin/malformed URLs', () => {
+  // Relative `/api/*` under `capacitor://localhost` (WHATWG `new URL(...).origin` is `'null'`)
+  assert.equal(
+    rewriteApiUrl('/api/usage', PROD_ORIGIN, 'capacitor://localhost'),
+    'https://api.iceberg-probe.example/api/usage',
+  );
+  assert.equal(
+    rewriteApiUrl('/api/probes/p1/brief?v=2', PROD_ORIGIN, 'capacitor://localhost'),
+    'https://api.iceberg-probe.example/api/probes/p1/brief?v=2',
+  );
+  assert.equal(
+    rewriteApiUrl('/api/usage', PROD_ORIGIN, 'icebergprobe://localhost'),
+    'https://api.iceberg-probe.example/api/usage',
+  );
+
+  // Same-origin absolute URLs under `capacitor://localhost`
+  assert.equal(
+    rewriteApiUrl(
+      'capacitor://localhost/api/short-links/tok_1/redeem?x=1',
+      PROD_ORIGIN,
+      'capacitor://localhost',
+    ),
+    'https://api.iceberg-probe.example/api/short-links/tok_1/redeem?x=1',
+  );
+  assert.equal(
+    rewriteApiUrl(
+      'capacitor://LOCALHOST/api/usage',
+      PROD_ORIGIN,
+      'capacitor://localhost',
+    ),
+    'https://api.iceberg-probe.example/api/usage',
+  );
+
+  // Non-API local assets under `capacitor://localhost` stay local (`null`)
+  assert.equal(
+    rewriteApiUrl('/assets/index.js', PROD_ORIGIN, 'capacitor://localhost'),
+    null,
+  );
+  assert.equal(
+    rewriteApiUrl('capacitor://localhost/assets/index.js', PROD_ORIGIN, 'capacitor://localhost'),
+    null,
+  );
+
+  // Cross-origin, cross-scheme, port mismatch, empty-host, credentials, and opaque schemes MUST return `null`
+  const blockedUrls = [
+    'capacitor://evil.example/api/usage',
+    'capacitor://localhost:8080/api/usage',
+    'https://localhost/api/usage',
+    'http://localhost/api/usage',
+    'capacitor:///api/usage',
+    'capacitor:/api/usage',
+    'capacitor://user:pass@localhost/api/usage',
+    'data:text/plain,/api/usage',
+    'javascript:alert(1)',
+    'blob:https://localhost/api/usage',
+  ];
+  for (const url of blockedUrls) {
+    assert.equal(
+      rewriteApiUrl(url, PROD_ORIGIN, 'capacitor://localhost'),
+      null,
+      `Expected null under capacitor://localhost for: ${url}`,
+    );
+  }
+
+  // `capacitor://localhost` is cross-origin when app runs on `https://localhost`
+  assert.equal(
+    rewriteApiUrl('capacitor://localhost/api/usage', PROD_ORIGIN, 'https://localhost'),
+    null,
+  );
+
+  // Fail-closed when `currentAppOrigin` itself is opaque/forbidden/malformed
+  for (const badAppOrigin of ['file://', 'file:///app', 'null', 'javascript:void(0)', 'data:text/html,x']) {
+    assert.equal(
+      rewriteApiUrl('/api/usage', PROD_ORIGIN, badAppOrigin),
+      null,
+      `Expected fail-closed null for bad currentAppOrigin: ${badAppOrigin}`,
+    );
+  }
+
+  // Path traversal / dot segments still throw on custom scheme
+  assert.throws(
+    () => rewriteApiUrl('capacitor://localhost/api/./probes', PROD_ORIGIN, 'capacitor://localhost'),
+    /Blocked unsafe URL/,
+  );
+});
+
+test('§5.1 iOS/WKWebView fallback: resolves protocol + host when globalThis.location.origin is opaque "null"', () => {
+  const prevDescriptor = Object.getOwnPropertyDescriptor(globalThis, 'location');
+  Object.defineProperty(globalThis, 'location', {
+    configurable: true,
+    value: {
+      origin: 'null',
+      protocol: 'capacitor:',
+      host: 'localhost',
+    },
+  });
+  try {
+    assert.equal(
+      rewriteApiUrl('/api/usage', PROD_ORIGIN),
+      'https://api.iceberg-probe.example/api/usage',
+    );
+    assert.equal(
+      rewriteApiUrl('capacitor://localhost/api/probes', PROD_ORIGIN),
+      'https://api.iceberg-probe.example/api/probes',
+    );
+    assert.equal(
+      rewriteApiUrl('capacitor://evil.example/api/probes', PROD_ORIGIN),
+      null,
+    );
+  } finally {
+    if (prevDescriptor) {
+      Object.defineProperty(globalThis, 'location', prevDescriptor);
+    } else {
+      delete (globalThis as Record<string, unknown>).location;
+    }
+  }
+});
