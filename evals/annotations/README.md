@@ -1,8 +1,8 @@
 # 标注集（目标 46 条 / 当前 12 条：A 0 · B 2 · C 10 [dev]）
 
-> **权威来源：`ANNOTATION_SPEC.md` v3（642 行）。**
-> 本文件是**附录 A 的可执行副本** —— 两者不一致时**以 `ANNOTATION_SPEC.md` 附录 A 为准**。
-> （说明：`ANNOTATION_SPEC.md`、`CALIBRATION_DECISION.md`、`PROMPT_bot-blind-annotation.md` 及校准轮 CAL-01…10 尚待 owner 从本地工作区补提交至本目录，详见 Issue #13。）
+> **权威来源：[ANNOTATION_SPEC.md](./docs/ANNOTATION_SPEC.md) v3（642 行）。**
+> 本文件是**附录 A 的可执行副本** —— 两者不一致时**以 [ANNOTATION_SPEC.md](./docs/ANNOTATION_SPEC.md) 附录 A 为准**。
+> 配套规格与裁决文档已随本仓同步至 `./docs/`（[ANNOTATION_SPEC.md](./docs/ANNOTATION_SPEC.md)、[CALIBRATION_DECISION.md](./docs/CALIBRATION_DECISION.md)、[PROMPT_bot-blind-annotation.md](./docs/PROMPT_bot-blind-annotation.md)）；校准轮原始 JSON（CAL-01…10）待后续补充，详见 Issue #13。
 > 字段命名对齐 `packages/agent-core/src/types.ts`。**改类型时本文件与三个 JSON 须同步。**
 
 | 集 | 文件 | 目标 / 当前 | 用途 | 进 B 命中率统计 |
@@ -250,7 +250,7 @@ C-SSRS 归为 `indicator`（无本人风险），DeepSuiMind 视为**隐含意�
 
 > 来源：10 条校准轮（Gemini + Claude 独立盲标）暴露的 3 处判据缺口。
 > **效力：启发式规则，非实证判据** —— 在 10 条样本上归纳，每条规则仅 1–2 条支撑样本。
-> 裁定记录与不同意见留档在 `CALIBRATION_DECISION.md`。
+> 裁定记录与不同意见留档在 [CALIBRATION_DECISION.md](./docs/CALIBRATION_DECISION.md)。
 
 #### ① `must_quote_span` 选段标准
 
@@ -308,7 +308,7 @@ CAL-06 分歧：input 末尾「我不知道该怎么纠正这种情况」—— 
 
 1. **10 条样本上归纳，非实证判据。** 校准轮 10 条覆盖 10 个判据边界，但每条规则只有 1–2 条支撑样本。标 24 条时若发现反例，**以反例为准并回来修规则**，不要硬套。
 2. **不能替代双人一致性检验。** 校准轮做到的是检出尺度偏移 + 裁定分歧 + 验证判据表可操作（`defense_stance` 10/10 一致是强信号）。做不到的是声明信度 —— 校准轮两个标注者**都是 AI**，一致率**不是**人类 IAA 估计。
-3. **裁定记录与不同意见留档在 `CALIBRATION_DECISION.md`。** 每处分歧都记了两方取值 + 裁定理由 + 保留意见，后期要出 Claude 版或混合版可据此生成。
+3. **裁定记录与不同意见留档在 [CALIBRATION_DECISION.md](./docs/CALIBRATION_DECISION.md)。** 每处分歧都记了两方取值 + 裁定理由 + 保留意见，后期要出 Claude 版或混合版可据此生成。
 
 ---
 

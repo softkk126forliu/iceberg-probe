@@ -4,7 +4,7 @@
 
 ## 1. 本项目的实际情况
 
-`ANNOTATION_SPEC.md` 第 4 节要求双人标注 + κ 检验。**本项目没有第二个人类标注者。**
+[ANNOTATION_SPEC.md](../docs/ANNOTATION_SPEC.md) 第 4 节要求双人标注 + κ 检验。**本项目没有第二个人类标注者。**
 
 ### 1.1 已完成的校准轮（2026-12-05）
 
@@ -16,7 +16,7 @@
 | Claude | **AI** | 两人 **100% 一致** |
 
 **裁定**：ground truth 全部采用 Gemini 版，5 处核心字段分歧逐条裁定，不同意见留档。
-完整记录见工作区 `CALIBRATION_DECISION.md`。
+完整记录见 [CALIBRATION_DECISION.md](../docs/CALIBRATION_DECISION.md)（注：校准轮 10 条原始 JSON `pool/calibration-*.json` 暂未入库，10 条边界设计与 5 处核心分歧裁定已完整留档于该文档）。
 
 ### 1.2 ⚠️ 不得越界声明
 
@@ -62,7 +62,7 @@ agreement/
 3. **逐条独立调用**：每条一次调用，**禁止整批一次**。同一上下文里看到前几条的标注，会让 bot 向已见分布靠拢。
 4. **存疑留空，不盲猜**：拿不准的字段输出 `null` 并列进 `uncertain_fields`。**留空是有效信号** —— 它直接指向需要复核的条目。
 
-bot 盲标提示词见工作区 `PROMPT_bot-blind-annotation.md`。
+bot 盲标提示词见 [PROMPT_bot-blind-annotation.md](../docs/PROMPT_bot-blind-annotation.md)。
 
 ## 4. 分歧驱动复核流程
 
