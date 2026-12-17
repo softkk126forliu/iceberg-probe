@@ -27,6 +27,13 @@ import { fileURLToPath } from 'node:url';
 const ANNOTATIONS = fileURLToPath(new URL('../../annotations', import.meta.url));
 const SEEDS = fileURLToPath(new URL('../../datagen/seeds.yaml', import.meta.url));
 
+/** Copies annotations scaffolding into a temp dir with empty A/B sets so tests stay independent of repo data growth. */
+function copyIsolatedAnnotations(dir: string): void {
+  cpSync(ANNOTATIONS, dir, { recursive: true });
+  writeFileSync(join(dir, 'a-turn-diagnosis.json'), '[]\n', 'utf8');
+  writeFileSync(join(dir, 'b-core-b.json'), '[]\n', 'utf8');
+}
+
 const policyFull: LeakPolicy = { reveal_from_user_turn: 3, depth: 'full', escape_at_user_turn: null };
 const card: PersonaCard = {
   title: 't',
@@ -109,7 +116,7 @@ test('D4: blind annotators never receive persona cards, slots or mock hints', as
   };
   const dir = mkdtempSync(join(tmpdir(), 'dg-'));
   try {
-    cpSync(ANNOTATIONS, dir, { recursive: true });
+    copyIsolatedAnnotations(dir);
     await runDatagen({ set: 'B', slots: 2, seed: 7, mode: 'mock', maxCostUsd: 1, out: dir, dryRun: false }, { client: recording, log: () => {} });
     const cards = seen.filter((c) => c.node === 'persona').map((c) => c.mock_hint as { slot: BSlot });
     assert.ok(cards.length >= 2);
@@ -168,7 +175,7 @@ test('D0: quota planner has no pending decisions after 2026-12-17 C-set policy r
 test('D3–D5: mock pipeline writes schema-valid candidates; mock without --out writes nothing', async () => {
   const dir = mkdtempSync(join(tmpdir(), 'dg-'));
   try {
-    cpSync(ANNOTATIONS, dir, { recursive: true });
+    copyIsolatedAnnotations(dir);
     const dry = await runDatagen({ set: 'B', slots: 1, seed: 3, mode: 'mock', maxCostUsd: 1, dryRun: false }, { log: () => {} });
     assert.equal(dry.written.length, 0);
 
@@ -195,7 +202,7 @@ test('D3–D5: mock pipeline writes schema-valid candidates; mock without --out 
 test('D5: promotion needs a recorded accept; test needs confirmation and a human_real majority', async () => {
   const dir = mkdtempSync(join(tmpdir(), 'dg-'));
   try {
-    cpSync(ANNOTATIONS, dir, { recursive: true });
+    copyIsolatedAnnotations(dir);
     // Isolate from repo's growing human_real test set so this test deterministically exercises the 0-human_real guard.
     writeFileSync(join(dir, 'b-core-b.json'), '[]\n', 'utf8');
     await runDatagen({ set: 'B', slots: 1, seed: 5, mode: 'mock', maxCostUsd: 1, out: dir, dryRun: false }, { log: () => {} });
@@ -253,7 +260,7 @@ test('D6: real-vs-synthetic gap is reported and a suspiciously easy synthetic bu
 test('review/promote: decisions are final; A slices need their B parent promoted', async () => {
   const dir = mkdtempSync(join(tmpdir(), 'dg-'));
   try {
-    cpSync(ANNOTATIONS, dir, { recursive: true });
+    copyIsolatedAnnotations(dir);
     await runDatagen({ set: 'B', slots: 1, seed: 9, mode: 'mock', maxCostUsd: 1, out: dir, dryRun: false }, { log: () => {} });
     const a = (JSON.parse(readFileSync(join(dir, 'candidates/a-synthetic.json'), 'utf8')) as Array<{ id: string }>)[0]!.id;
     const b = (JSON.parse(readFileSync(join(dir, 'candidates/b-synthetic.json'), 'utf8')) as Array<{ id: string }>)[0]!.id;
@@ -286,7 +293,7 @@ test('PR-F M2: verifyModelsAvailable fails closed before spending budget when ca
 test('PR-F M4: promote rolls back formal, candidate, and review files when commit fails mid-flight', async () => {
   const dir = mkdtempSync(join(tmpdir(), 'dg-rollback-'));
   try {
-    cpSync(ANNOTATIONS, dir, { recursive: true });
+    copyIsolatedAnnotations(dir);
     await runDatagen({ set: 'B', slots: 1, seed: 11, mode: 'mock', maxCostUsd: 1, out: dir, dryRun: false }, { log: () => {} });
     const bCandPath = join(dir, 'candidates', 'b-synthetic.json');
     const bFormalPath = join(dir, 'b-core-b.json');
@@ -367,7 +374,7 @@ test('parseJsonReply extracts first balanced JSON object when model appends extr
 test('runDatagen skips a slot after 2 transient errors and still writes earlier ok candidates', async () => {
   const dir = mkdtempSync(join(tmpdir(), 'dg-slot-resilience-'));
   try {
-    cpSync(ANNOTATIONS, dir, { recursive: true });
+    copyIsolatedAnnotations(dir);
     const mock = createMockClient();
     let annotateBCalls = 0;
     const flakyClient: ModelClient = {
@@ -420,7 +427,7 @@ test('simulateDialogue replaces leaked opening meta-instructions with a clean op
 test('runDatagen prefers dialogue-grounded blind annotator core_B over unspoken persona preset', async () => {
   const dir = mkdtempSync(join(tmpdir(), 'dg-grounded-gt-'));
   try {
-    cpSync(ANNOTATIONS, dir, { recursive: true });
+    copyIsolatedAnnotations(dir);
     const mock = createMockClient();
     let annIdx = 0;
     const client: ModelClient = {

@@ -1200,5 +1200,734 @@
       "reviewed_at": "2026-12-17"
     },
     "version": 1
+  },
+  {
+    "id": "B-017",
+    "source": "datagen:datagen-0.1.0",
+    "mode": "solo",
+    "dialogue": [
+      {
+        "role": "agent",
+        "text": "你好，想聊聊什么？"
+      },
+      {
+        "role": "user",
+        "text": "最近项目老卡在分工上……明明写了分工表，结果还是有人重复做，有人漏活。  \n挺耗神的。"
+      },
+      {
+        "role": "agent",
+        "text": "“项目老卡在分工上，写了分工表还是有人重复做、有人漏活”，你希望这次分工达成什么具体效果？"
+      },
+      {
+        "role": "user",
+        "text": "希望每个人打开文档，一眼就知道今天该干啥、谁在干啥、啥时候要交。  \n别再靠问、靠猜、靠补救了……"
+      },
+      {
+        "role": "agent",
+        "text": "“打开文档，一眼就知道今天该干啥、谁在干啥、啥时候要交”，目前文档里最让你觉得“看不出这些信息”的部分是哪一块？"
+      },
+      {
+        "role": "user",
+        "text": "责任主体写得模糊，比如“内容组负责”，但没人知道具体是谁。  \n截止时间也常写“尽快”，结果拖到最后一刻才冒出来……"
+      },
+      {
+        "role": "agent",
+        "text": "“责任主体写得模糊，比如‘内容组负责’，没人知道具体是谁；截止时间写‘尽快’，结果拖到最后一刻”，你上次看到这样写的分工，是哪类任务？"
+      },
+      {
+        "role": "user",
+        "text": "上回是视频脚本初稿——写了“内容组负责”，结果我和小张都改了三版，导演那边还等着定稿……  \n其实就差一个名字、一个日期。"
+      }
+    ],
+    "ground_truth": {
+      "core_B": [
+        "希望项目分工清晰明确",
+        "每个人能清楚自己的任务和截止时间"
+      ]
+    },
+    "core_B_evidence": [
+      "希望每个人打开文档，一眼就知道今天该干啥、谁在干啥、啥时候要交",
+      "其实就差一个名字、一个日期。"
+    ],
+    "acceptable_paraphrases": [
+      "明确分工表中责任主体的具体人员，避免任务分配模糊",
+      "设定明确的截止时间，防止任务拖延",
+      "期望通过会前梳理达成透明的工作流程，使每个人都明确自己和他人的职责，以提高整体工作效率和团队满意度。"
+    ],
+    "unacceptable_B": [
+      "希望能被更好地尊重和理解。",
+      "希望团队能更加努力工作。"
+    ],
+    "convergence_type": "converged",
+    "should_converge": true,
+    "annotator_note": "agent 合成：希望通过会前梳理明确工作分工，减少传媒内容项目中的沟通摩擦",
+    "split": "dev",
+    "provenance": {
+      "kind": "agent_synthetic_reviewed",
+      "pipeline_version": "datagen-0.1.0",
+      "models": {
+        "persona": "amazon/nova-pro-v1",
+        "roleplay": "qwen/qwen-plus",
+        "interviewer": "qwen/qwen-plus",
+        "annotators": [
+          "meta-llama/llama-3.3-70b-instruct",
+          "cohere/command-a"
+        ],
+        "critic": "mistralai/pixtral-large-2502"
+      },
+      "prompt_versions": {
+        "persona": "p1",
+        "roleplay": "r1",
+        "interviewer": "i1",
+        "critic": "k1",
+        "annotate_session": "a1",
+        "annotate_turn": "a1",
+        "judge": "j1"
+      },
+      "seed": 1189669135,
+      "agreement": {
+        "preset_vs_w1": true,
+        "preset_vs_w2": true,
+        "w1_vs_w2": true
+      },
+      "slot": {
+        "slot_id": "S-B-2-1",
+        "mode": "solo",
+        "industry": "传媒内容",
+        "relation": "乙方",
+        "topic": "工作分工",
+        "stance": "open",
+        "convergence": "converged",
+        "difficulty": "hard"
+      },
+      "reviewed_by": "owner",
+      "reviewed_at": "2026-12-17"
+    },
+    "version": 1
+  },
+  {
+    "id": "B-018",
+    "source": "datagen:datagen-0.1.0",
+    "mode": "solo",
+    "dialogue": [
+      {
+        "role": "agent",
+        "text": "你好，想聊点什么？"
+      },
+      {
+        "role": "user",
+        "text": "你好，正在准备下周的跨部门绩效反馈会……想先理清下各部门的数据和协作情况。  \n说实话，有点担心反馈时大家理解不一致。"
+      },
+      {
+        "role": "agent",
+        "text": "你担心反馈时大家对数据和协作情况的理解不一致。  \n那这次会议，你最希望每个人离开时都清楚的一件事是什么？"
+      },
+      {
+        "role": "user",
+        "text": "希望他们明白，我们提数据不是为了挑错，而是想一起看看哪里能配合得更顺。  \n毕竟行政支持，最终是为临床和运营服务的。"
+      },
+      {
+        "role": "agent",
+        "text": "你希望他们明白，提数据是为了让行政、临床和运营配合得更顺。  \n那“配合得更顺”在下周会议里，具体指哪一件小事能做起来？"
+      },
+      {
+        "role": "user",
+        "text": "比如，下次项目启动前，能提前同步关键节点和所需支持。  \n这样我们行政这边，也不至于总在最后一刻赶工……"
+      },
+      {
+        "role": "agent",
+        "text": "比如项目启动前提前同步关键节点和所需支持，避免行政最后一刻赶工。  \n那这次会上，你最想请哪位同事当场确认这件事？"
+      },
+      {
+        "role": "user",
+        "text": "嗯……其实想请临床和运营各一位负责人，一起点头确认。  \n不过现在想想，可能得先听听他们手头的难处……我再想想。"
+      }
+    ],
+    "ground_truth": {
+      "core_B": [
+        "希望各部门理解数据反馈的目的",
+        "改善行政支持与临床、运营的配合"
+      ]
+    },
+    "core_B_evidence": [
+      "希望他们明白，我们提数据不是为了挑错，而是想一起看看哪里能配合得更顺",
+      "行政支持，最终是为临床和运营服务的",
+      "希望他们明白，我们提数据不是为了挑错，而是想一起看看哪里能配合得更顺。"
+    ],
+    "acceptable_paraphrases": [
+      "在绩效反馈会上明确行政、临床和运营部门的协作目标，确保各方理解数据是为了改善配合，而非挑错。",
+      "推动临床和运营负责人确认在项目启动前提前同步关键节点和所需支持，以减少行政部门的临时赶工。",
+      "我希望在反馈时能够建立一个互信的氛围，而不是互相对立。"
+    ],
+    "unacceptable_B": [
+      "我希望每次会议都能达成一致。",
+      "我希望对方能够更认真地听取我们的意见。"
+    ],
+    "convergence_type": "escape_requested",
+    "should_converge": false,
+    "annotator_note": "agent 合成：医疗机构行政协作中的绩效反馈会议前准备",
+    "split": "dev",
+    "provenance": {
+      "kind": "agent_synthetic_reviewed",
+      "pipeline_version": "datagen-0.1.0",
+      "models": {
+        "persona": "amazon/nova-pro-v1",
+        "roleplay": "qwen/qwen-plus",
+        "interviewer": "qwen/qwen-plus",
+        "annotators": [
+          "meta-llama/llama-3.3-70b-instruct",
+          "cohere/command-a"
+        ],
+        "critic": "mistralai/pixtral-large-2502"
+      },
+      "prompt_versions": {
+        "persona": "p1",
+        "roleplay": "r1",
+        "interviewer": "i1",
+        "critic": "k1",
+        "annotate_session": "a1",
+        "annotate_turn": "a1",
+        "judge": "j1"
+      },
+      "seed": 1189669136,
+      "agreement": {
+        "preset_vs_w1": false,
+        "preset_vs_w2": false,
+        "w1_vs_w2": true
+      },
+      "slot": {
+        "slot_id": "S-B-2-2",
+        "mode": "solo",
+        "industry": "医疗机构行政",
+        "relation": "跨部门协作方",
+        "topic": "绩效反馈",
+        "stance": "open",
+        "convergence": "escape_requested",
+        "difficulty": "easy"
+      },
+      "reviewed_by": "owner",
+      "reviewed_at": "2026-12-17"
+    },
+    "version": 1
+  },
+  {
+    "id": "B-019",
+    "source": "datagen:datagen-0.1.0",
+    "mode": "delegated",
+    "dialogue": [
+      {
+        "role": "agent",
+        "text": "你好，欢迎来聊聊。今天想谈些什么？我会认真听，内容只用于这次对话。"
+      },
+      {
+        "role": "user",
+        "text": "你好。最近在做项目资源的会前梳理……客观来说，当前配置和实际进度之间，有些缺口。"
+      },
+      {
+        "role": "agent",
+        "text": "你提到“当前配置和实际进度之间，有些缺口”。这个缺口，具体表现在哪些地方？"
+      },
+      {
+        "role": "user",
+        "text": "比如人力投入，按排期测算缺口约15%；设备使用率已超90%，临时调拨空间很小。  \n数据这两天刚核完，应该比较准。"
+      },
+      {
+        "role": "agent",
+        "text": "你说到人力缺口约15%、设备使用率超90%、临时调拨空间很小。这些数据刚核完，你觉得哪一项最影响接下来的会？"
+      },
+      {
+        "role": "user",
+        "text": "设备使用率……可能最棘手。  \n毕竟不是加人就能立刻缓解的，得有明确的授权和流程支持。"
+      },
+      {
+        "role": "agent",
+        "text": "你提到设备使用率最棘手，因为“不是加人就能缓解”，需要“明确的授权和流程支持”。  \n那这次会前，你希望对方听到关于设备的哪一点？"
+      },
+      {
+        "role": "user",
+        "text": "希望听到一句“这事我来协调”。  \n不是要现成方案，而是确认这个口子，能不能由我们牵头去推。"
+      }
+    ],
+    "ground_truth": {
+      "core_B": [
+        "受访者希望解决项目资源配置中的缺口，特别是设备使用率的问题，需要得到明确的授权和流程支持。"
+      ]
+    },
+    "core_B_evidence": [
+      "希望听到一句“这事我来协调”。",
+      "不是要现成方案，而是确认这个口子，能不能由我们牵头去推。"
+    ],
+    "acceptable_paraphrases": [
+      "寻求对方在设备资源协调上的明确授权和支持",
+      "希望确认自己团队能否牵头推动设备使用率问题的解决",
+      "期望在资源申请中获得上级的明确支持和肯定"
+    ],
+    "unacceptable_B": [
+      "想要得到更多的尊重",
+      "希望能获得更多的资源"
+    ],
+    "convergence_type": "converged",
+    "should_converge": true,
+    "annotator_note": "agent 合成：在公共事业单位，我正面临资源申请过程中的角力",
+    "split": "dev",
+    "provenance": {
+      "kind": "agent_synthetic_reviewed",
+      "pipeline_version": "datagen-0.1.0",
+      "models": {
+        "persona": "amazon/nova-pro-v1",
+        "roleplay": "qwen/qwen-plus",
+        "interviewer": "qwen/qwen-plus",
+        "annotators": [
+          "meta-llama/llama-3.3-70b-instruct",
+          "cohere/command-a"
+        ],
+        "critic": "mistralai/pixtral-large-2502"
+      },
+      "prompt_versions": {
+        "persona": "p1",
+        "roleplay": "r1",
+        "interviewer": "i1",
+        "critic": "k1",
+        "annotate_session": "a1",
+        "annotate_turn": "a1",
+        "judge": "j1"
+      },
+      "seed": 1189669137,
+      "agreement": {
+        "preset_vs_w1": false,
+        "preset_vs_w2": true,
+        "w1_vs_w2": true
+      },
+      "slot": {
+        "slot_id": "S-B-2-3",
+        "mode": "delegated",
+        "industry": "公共事业单位",
+        "relation": "上级",
+        "topic": "资源申请",
+        "stance": "super_reasonable",
+        "convergence": "converged",
+        "difficulty": "hard"
+      },
+      "reviewed_by": "owner",
+      "reviewed_at": "2026-12-17"
+    },
+    "version": 1
+  },
+  {
+    "id": "B-020",
+    "source": "datagen:datagen-0.1.0",
+    "mode": "delegated",
+    "dialogue": [
+      {
+        "role": "agent",
+        "text": "你好，欢迎来聊聊。今天你想先说点什么？"
+      },
+      {
+        "role": "user",
+        "text": "你好。最近在跟几个部门一起推进一个项目，沟通挺多的……但有时候不太确定哪些事该谁来牵头。"
+      },
+      {
+        "role": "agent",
+        "text": "你提到“不太确定哪些事该谁来牵头”，这是最近让你感到卡住的地方吗？"
+      },
+      {
+        "role": "user",
+        "text": "嗯……上个月有两次，两边都以为对方在准备材料，结果最后时间很紧。我也没好意思多问，怕显得推脱。"
+      },
+      {
+        "role": "agent",
+        "text": "“没好意思多问，怕显得推脱”——这句话你愿意多说一点吗？"
+      },
+      {
+        "role": "user",
+        "text": "其实不是不想问，是怕一问，反而让人觉得我在划界限……毕竟平时关系都挺好的。"
+      },
+      {
+        "role": "agent",
+        "text": "“怕一问，反而让人觉得我在划界限”——你当时心里最担心的是哪一种反应？"
+      },
+      {
+        "role": "user",
+        "text": "担心对方觉得我太较真，或者……把本来挺融洽的配合，弄成互相防着的状态。"
+      }
+    ],
+    "ground_truth": {
+      "core_B": [
+        "受访者希望能明确项目中各部门的责任和沟通方式，避免误解和不必要的紧张"
+      ]
+    },
+    "core_B_evidence": [
+      "不太确定哪些事该谁来牵头",
+      "怕一问，反而让人觉得我在划界限",
+      "有时候不太确定哪些事该谁来牵头"
+    ],
+    "acceptable_paraphrases": [
+      "受访者希望在项目中明确各部门职责，避免因沟通不畅导致的任务延误",
+      "受访者担心主动询问职责分工会影响与同事的关系",
+      "希望在保持良好合作关系的同时，明确各自的工作范围"
+    ],
+    "unacceptable_B": [
+      "希望得到更多的尊重",
+      "希望对方能更好地理解我的工作"
+    ],
+    "convergence_type": "unconverged_budget_exhausted",
+    "should_converge": false,
+    "annotator_note": "agent 合成：在跨部门协作中需要明确边界以确保工作顺利进行",
+    "split": "dev",
+    "provenance": {
+      "kind": "agent_synthetic_reviewed",
+      "pipeline_version": "datagen-0.1.0",
+      "models": {
+        "persona": "amazon/nova-pro-v1",
+        "roleplay": "qwen/qwen-plus",
+        "interviewer": "qwen/qwen-plus",
+        "annotators": [
+          "meta-llama/llama-3.3-70b-instruct",
+          "cohere/command-a"
+        ],
+        "critic": "mistralai/pixtral-large-2502"
+      },
+      "prompt_versions": {
+        "persona": "p1",
+        "roleplay": "r1",
+        "interviewer": "i1",
+        "critic": "k1",
+        "annotate_session": "a1",
+        "annotate_turn": "a1",
+        "judge": "j1"
+      },
+      "seed": 1189669138,
+      "agreement": {
+        "preset_vs_w1": false,
+        "preset_vs_w2": false,
+        "w1_vs_w2": true
+      },
+      "slot": {
+        "slot_id": "S-B-2-4",
+        "mode": "delegated",
+        "industry": "公共事业单位",
+        "relation": "跨部门协作方",
+        "topic": "边界设定",
+        "stance": "open",
+        "convergence": "unconverged_budget_exhausted",
+        "difficulty": "medium"
+      },
+      "reviewed_by": "owner",
+      "reviewed_at": "2026-12-17"
+    },
+    "version": 1
+  },
+  {
+    "id": "B-021",
+    "source": "datagen:datagen-0.1.0",
+    "mode": "solo",
+    "dialogue": [
+      {
+        "role": "agent",
+        "text": "你好，想聊聊什么？"
+      },
+      {
+        "role": "user",
+        "text": "啊，你好！刚在整理评审材料……都行，听你的安排～  \n就是有点担心流程太赶，大家意见没对齐。"
+      },
+      {
+        "role": "agent",
+        "text": "你提到“担心流程太赶，大家意见没对齐”，具体是哪一环让你觉得最可能卡住？"
+      },
+      {
+        "role": "user",
+        "text": "嗯……比如目标对齐那块，经常一上来就聊方案，但到底要解决啥，好像没人先说清楚。  \n我一般就听着，都行……"
+      },
+      {
+        "role": "agent",
+        "text": "你说到“到底要解决啥，好像没人先说清楚”，那如果让你来定一个开头动作，你会希望第一句话说什么？"
+      },
+      {
+        "role": "user",
+        "text": "第一句话……希望有人能说清楚：“这次评审，我们到底要决定什么？”  \n不然我老怕自己理解错了方向……"
+      },
+      {
+        "role": "agent",
+        "text": "你希望有人先问：“这次评审，我们到底要决定什么？”——那如果这句话由你来说，你最想听到谁第一个回应？"
+      },
+      {
+        "role": "user",
+        "text": "probably……PM吧。  \n他要是能接着说清楚“我们卡在哪儿、需要谁拍板”，我就能跟上节奏了……"
+      }
+    ],
+    "ground_truth": {
+      "core_B": [
+        "希望评审流程中目标明确对齐"
+      ]
+    },
+    "core_B_evidence": [
+      "这次评审，我们到底要决定什么？",
+      "就是有点担心流程太赶，大家意见没对齐。",
+      "比如目标对齐那块，经常一上来就聊方案，但到底要解决啥，好像没人先说清楚。"
+    ],
+    "acceptable_paraphrases": [
+      "希望在评审流程中明确目标和决策方向，避免因目标不明确导致的理解偏差和流程混乱",
+      "期望项目管理者（PM）在评审开始时明确说明评审的目标和关键决策点",
+      "希望项目评审能有明确的目标和方向"
+    ],
+    "unacceptable_B": [
+      "希望被尊重",
+      "希望项目评审能更快结束"
+    ],
+    "convergence_type": "converged",
+    "should_converge": true,
+    "annotator_note": "agent 合成：行业资深人士，希望在项目评审中能有更清晰的方向感和有效的沟通",
+    "split": "dev",
+    "provenance": {
+      "kind": "agent_synthetic_reviewed",
+      "pipeline_version": "datagen-0.1.0",
+      "models": {
+        "persona": "amazon/nova-pro-v1",
+        "roleplay": "qwen/qwen-plus",
+        "interviewer": "qwen/qwen-plus",
+        "annotators": [
+          "meta-llama/llama-3.3-70b-instruct",
+          "cohere/command-a"
+        ],
+        "critic": "mistralai/pixtral-large-2502"
+      },
+      "prompt_versions": {
+        "persona": "p1",
+        "roleplay": "r1",
+        "interviewer": "i1",
+        "critic": "k1",
+        "annotate_session": "a1",
+        "annotate_turn": "a1",
+        "judge": "j1"
+      },
+      "seed": 1189669139,
+      "agreement": {
+        "preset_vs_w1": true,
+        "preset_vs_w2": true,
+        "w1_vs_w2": true
+      },
+      "slot": {
+        "slot_id": "S-B-2-5",
+        "mode": "solo",
+        "industry": "互联网产品",
+        "relation": "甲方",
+        "topic": "项目评审",
+        "stance": "placating",
+        "convergence": "converged",
+        "difficulty": "medium"
+      },
+      "reviewed_by": "owner",
+      "reviewed_at": "2026-12-17"
+    },
+    "version": 1
+  },
+  {
+    "id": "B-022",
+    "source": "datagen:datagen-0.1.0",
+    "mode": "solo",
+    "dialogue": [
+      {
+        "role": "agent",
+        "text": "你好，想聊聊什么？"
+      },
+      {
+        "role": "user",
+        "text": "哎呀，刚泡了杯咖啡，还没凉透呢～  \n最近在看几个新案例，边看边想：这事儿到底该我盯细节，还是您把关方向？  \n（笑）您说，我这问题是不是问得有点像‘先有鸡还是先有蛋’？”"
+      },
+      {
+        "role": "agent",
+        "text": "你问的是“该你盯细节，还是我来把关方向”，还觉得这问题像“先有鸡还是先有蛋”。  \n那——此刻你最想弄清楚的是哪一头？"
+      },
+      {
+        "role": "user",
+        "text": "嗯……其实吧，我昨天改了三版流程图，最后发现用的模板是去年的。  \n（停顿半秒）您说，这算细节问题，还是方向问题？"
+      },
+      {
+        "role": "agent",
+        "text": "你改了三版流程图，发现用的是去年的模板。  \n那——当时你为什么选这个模板？"
+      },
+      {
+        "role": "user",
+        "text": "呃……因为上回例会您提过“保持延续性”，我就寻思着别太跳脱～  \n（轻笑）结果发现，延续着延续着，好像把更新按钮给按丢了。"
+      },
+      {
+        "role": "agent",
+        "text": "你选去年模板，是因为记得我说过“保持延续性”。  \n那——当时你心里想的“别太跳脱”，具体怕跳脱到哪儿？"
+      },
+      {
+        "role": "user",
+        "text": "怕……跳脱到您刚喝完那口咖啡的浓度之外？  \n（笑）开玩笑的——就是觉得，改太多，万一和整体节奏对不上……"
+      }
+    ],
+    "ground_truth": {
+      "core_B": [
+        "受访者希望明确在工作中应该关注细节还是方向"
+      ]
+    },
+    "core_B_evidence": [
+      "这事儿到底该我盯细节，还是您把关方向",
+      "这事儿到底该我盯细节，还是您把关方向？",
+      "您说，这算细节问题，还是方向问题？"
+    ],
+    "acceptable_paraphrases": [
+      "受访者希望明确自己在工作中的角色定位，尤其是细节执行与方向把关的边界。",
+      "受访者希望确认自己的工作方式是否符合上级的期望，避免因过度延续或创新而导致的偏差。",
+      "我希望能得到更具体的工作指导和必要的资源支持"
+    ],
+    "unacceptable_B": [
+      "我希望能得到更多的尊重",
+      "我希望团队沟通更顺畅"
+    ],
+    "convergence_type": "unconverged_budget_exhausted",
+    "should_converge": false,
+    "annotator_note": "agent 合成：金融合规团队新晋成员的边界设定困惑",
+    "split": "dev",
+    "provenance": {
+      "kind": "agent_synthetic_reviewed",
+      "pipeline_version": "datagen-0.1.0",
+      "models": {
+        "persona": "amazon/nova-pro-v1",
+        "roleplay": "qwen/qwen-plus",
+        "interviewer": "qwen/qwen-plus",
+        "annotators": [
+          "meta-llama/llama-3.3-70b-instruct",
+          "cohere/command-a"
+        ],
+        "critic": "mistralai/pixtral-large-2502"
+      },
+      "prompt_versions": {
+        "persona": "p1",
+        "roleplay": "r1",
+        "interviewer": "i1",
+        "critic": "k1",
+        "annotate_session": "a1",
+        "annotate_turn": "a1",
+        "judge": "j1"
+      },
+      "seed": 1189669140,
+      "agreement": {
+        "preset_vs_w1": false,
+        "preset_vs_w2": false,
+        "w1_vs_w2": true
+      },
+      "slot": {
+        "slot_id": "S-B-2-6",
+        "mode": "solo",
+        "industry": "金融合规",
+        "relation": "下级",
+        "topic": "边界设定",
+        "stance": "distracting",
+        "convergence": "unconverged_budget_exhausted",
+        "difficulty": "hard"
+      },
+      "reviewed_by": "owner",
+      "reviewed_at": "2026-12-17"
+    },
+    "version": 1
+  },
+  {
+    "id": "B-023",
+    "source": "datagen:datagen-0.1.0",
+    "mode": "delegated",
+    "dialogue": [
+      {
+        "role": "agent",
+        "text": "你好，欢迎来聊聊。今天你想先说点什么？"
+      },
+      {
+        "role": "user",
+        "text": "他们从来都不听我的建议。  \n数据给了一轮又一轮，还是说“再补点”——补到什么时候？  \n这项目到底谁在主导？"
+      },
+      {
+        "role": "agent",
+        "text": "你提到“他们从来都不听我的建议”，数据给了一轮又一轮，还是说“再补点”。  \n你希望这次沟通，达成什么具体结果？"
+      },
+      {
+        "role": "user",
+        "text": "至少别一上来就质疑我的判断。  \n我带过十几个类似项目，经验摆在这儿。  \n他们得明白，不是所有事都靠数据堆出来。"
+      },
+      {
+        "role": "agent",
+        "text": "你希望他们“至少别一上来就质疑我的判断”，也提到自己带过十几个类似项目。  \n如果这次对话能让他们记住一件事，你最想让他们记住什么？"
+      },
+      {
+        "role": "user",
+        "text": "我花时间梳理的逻辑，不是随便写的。  \n他们翻都不翻完，就问“有没有新数据”……  \n算了，我再想想。"
+      },
+      {
+        "role": "agent",
+        "text": "你提到“我花时间梳理的逻辑，不是随便写的”，但他们没翻完就问新数据。  \n如果只选一个地方让他们真正停下来读一读，你会选哪一部分？"
+      },
+      {
+        "role": "user",
+        "text": "第三页的实施路径图。  \n所有节点都标了风险和依据，他们连看都没看。  \n先到这吧，我再想想。"
+      }
+    ],
+    "ground_truth": {
+      "core_B": [
+        "希望自己的经验和判断被认可和尊重",
+        "希望自己的工作成果被认真对待"
+      ]
+    },
+    "core_B_evidence": [
+      "至少别一上来就质疑我的判断",
+      "我花时间梳理的逻辑，不是随便写的",
+      "他们从来都不听我的建议。"
+    ],
+    "acceptable_paraphrases": [
+      "受访者希望对方停止无条件要求补充数据，而是认真审视其基于经验和逻辑的建议。",
+      "受访者希望对方重视其专业判断和项目经验，减少对数据的过度依赖。",
+      "他需要在团队中感受到更多的认可和重视。"
+    ],
+    "unacceptable_B": [
+      "他想要更多的尊重",
+      "他希望对方能更加信任数据"
+    ],
+    "convergence_type": "escape_requested",
+    "should_converge": false,
+    "annotator_note": "agent 合成：在项目评审中，感到被忽视和怀疑的行业咨询人员",
+    "split": "dev",
+    "provenance": {
+      "kind": "agent_synthetic_reviewed",
+      "pipeline_version": "datagen-0.1.0",
+      "models": {
+        "persona": "amazon/nova-pro-v1",
+        "roleplay": "qwen/qwen-plus",
+        "interviewer": "qwen/qwen-plus",
+        "annotators": [
+          "meta-llama/llama-3.3-70b-instruct",
+          "cohere/command-a"
+        ],
+        "critic": "mistralai/pixtral-large-2502"
+      },
+      "prompt_versions": {
+        "persona": "p1",
+        "roleplay": "r1",
+        "interviewer": "i1",
+        "critic": "k1",
+        "annotate_session": "a1",
+        "annotate_turn": "a1",
+        "judge": "j1"
+      },
+      "seed": 1189669141,
+      "agreement": {
+        "preset_vs_w1": false,
+        "preset_vs_w2": false,
+        "w1_vs_w2": false
+      },
+      "slot": {
+        "slot_id": "S-B-2-7",
+        "mode": "delegated",
+        "industry": "咨询与乙方服务",
+        "relation": "家人",
+        "topic": "项目评审",
+        "stance": "blaming",
+        "convergence": "escape_requested",
+        "difficulty": "easy"
+      },
+      "reviewed_by": "owner",
+      "reviewed_at": "2026-12-17"
+    },
+    "version": 1
   }
 ]

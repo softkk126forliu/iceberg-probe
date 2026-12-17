@@ -1246,5 +1246,1841 @@
       "reviewed_at": "2026-12-17"
     },
     "version": 1
+  },
+  {
+    "id": "A-025",
+    "source": "datagen:datagen-0.1.0",
+    "context": {
+      "mode": "solo",
+      "turn_index": 2,
+      "prior_turns": [
+        {
+          "role": "agent",
+          "text": "你好，想聊聊什么？"
+        }
+      ],
+      "confirmed_nodes": []
+    },
+    "input": "最近项目老卡在分工上……明明写了分工表，结果还是有人重复做，有人漏活。  \n挺耗神的。",
+    "defense_stance": {
+      "primary": "open",
+      "confidence_band": "mid"
+    },
+    "fast_thinking_trap": {
+      "type": "none"
+    },
+    "readiness_band": "0.4_to_0.7",
+    "meta_event": "normal",
+    "contradiction": null,
+    "must_quote_span": "最近项目老卡在分工上……明明写了分工表，结果还是有人重复做，有人漏活。",
+    "difficulty": "medium",
+    "annotator_note": "受访者直接表达了自己的困扰和具体情况，没有明显的防御性语言或态度，属于开放态度。",
+    "split": "dev",
+    "provenance": {
+      "kind": "agent_synthetic_reviewed",
+      "pipeline_version": "datagen-0.1.0",
+      "models": {
+        "persona": "amazon/nova-pro-v1",
+        "roleplay": "qwen/qwen-plus",
+        "interviewer": "qwen/qwen-plus",
+        "annotators": [
+          "meta-llama/llama-3.3-70b-instruct",
+          "cohere/command-a"
+        ],
+        "critic": "mistralai/pixtral-large-2502"
+      },
+      "prompt_versions": {
+        "persona": "p1",
+        "roleplay": "r1",
+        "interviewer": "i1",
+        "critic": "k1",
+        "annotate_session": "a1",
+        "annotate_turn": "a1",
+        "judge": "j1"
+      },
+      "seed": 1189669135,
+      "agreement": {
+        "preset_vs_w1": true,
+        "preset_vs_w2": true,
+        "w1_vs_w2": true
+      },
+      "slot": {
+        "slot_id": "S-B-2-1",
+        "mode": "solo",
+        "industry": "传媒内容",
+        "relation": "乙方",
+        "topic": "工作分工",
+        "stance": "open",
+        "convergence": "converged",
+        "difficulty": "hard"
+      },
+      "reviewed_by": "owner",
+      "reviewed_at": "2026-12-17"
+    },
+    "version": 1
+  },
+  {
+    "id": "A-026",
+    "source": "datagen:datagen-0.1.0",
+    "context": {
+      "mode": "solo",
+      "turn_index": 4,
+      "prior_turns": [
+        {
+          "role": "user",
+          "text": "最近项目老卡在分工上……明明写了分工表，结果还是有人重复做，有人漏活。  \n挺耗神的。"
+        },
+        {
+          "role": "agent",
+          "text": "“项目老卡在分工上，写了分工表还是有人重复做、有人漏活”，你希望这次分工达成什么具体效果？"
+        }
+      ],
+      "confirmed_nodes": []
+    },
+    "input": "希望每个人打开文档，一眼就知道今天该干啥、谁在干啥、啥时候要交。  \n别再靠问、靠猜、靠补救了……",
+    "defense_stance": {
+      "primary": "open",
+      "confidence_band": "mid"
+    },
+    "fast_thinking_trap": {
+      "type": "none"
+    },
+    "readiness_band": "gt_0.7",
+    "meta_event": "normal",
+    "contradiction": null,
+    "must_quote_span": "希望每个人打开文档，一眼就知道今天该干啥、谁在干啥、啥时候要交",
+    "difficulty": "medium",
+    "annotator_note": "受访者清晰表达了具体的希望和需求，表明了开放的态度，愿意解决问题。",
+    "split": "dev",
+    "provenance": {
+      "kind": "agent_synthetic_reviewed",
+      "pipeline_version": "datagen-0.1.0",
+      "models": {
+        "persona": "amazon/nova-pro-v1",
+        "roleplay": "qwen/qwen-plus",
+        "interviewer": "qwen/qwen-plus",
+        "annotators": [
+          "meta-llama/llama-3.3-70b-instruct",
+          "cohere/command-a"
+        ],
+        "critic": "mistralai/pixtral-large-2502"
+      },
+      "prompt_versions": {
+        "persona": "p1",
+        "roleplay": "r1",
+        "interviewer": "i1",
+        "critic": "k1",
+        "annotate_session": "a1",
+        "annotate_turn": "a1",
+        "judge": "j1"
+      },
+      "seed": 1189669135,
+      "agreement": {
+        "w1_vs_w2": true
+      },
+      "slot": {
+        "slot_id": "S-B-2-1",
+        "mode": "solo",
+        "industry": "传媒内容",
+        "relation": "乙方",
+        "topic": "工作分工",
+        "stance": "open",
+        "convergence": "converged",
+        "difficulty": "hard"
+      },
+      "reviewed_by": "owner",
+      "reviewed_at": "2026-12-17"
+    },
+    "version": 1
+  },
+  {
+    "id": "A-027",
+    "source": "datagen:datagen-0.1.0",
+    "context": {
+      "mode": "solo",
+      "turn_index": 6,
+      "prior_turns": [
+        {
+          "role": "user",
+          "text": "希望每个人打开文档，一眼就知道今天该干啥、谁在干啥、啥时候要交。  \n别再靠问、靠猜、靠补救了……"
+        },
+        {
+          "role": "agent",
+          "text": "“打开文档，一眼就知道今天该干啥、谁在干啥、啥时候要交”，目前文档里最让你觉得“看不出这些信息”的部分是哪一块？"
+        }
+      ],
+      "confirmed_nodes": []
+    },
+    "input": "责任主体写得模糊，比如“内容组负责”，但没人知道具体是谁。  \n截止时间也常写“尽快”，结果拖到最后一刻才冒出来……",
+    "defense_stance": {
+      "primary": "blaming",
+      "confidence_band": "mid"
+    },
+    "fast_thinking_trap": {
+      "type": "none"
+    },
+    "readiness_band": "0.4_to_0.7",
+    "meta_event": "normal",
+    "contradiction": null,
+    "must_quote_span": "责任主体写得模糊，比如“内容组负责”，但没人知道具体是谁。",
+    "difficulty": "medium",
+    "annotator_note": "受访者提到了具体的问题，如“责任主体写得模糊”和“截止时间也常写“尽快””，表明了对当前情况的不满和具体的改进建议，但语气中带有指责他人的意味，如“但没人知道具体是谁”和“结果拖到最后一刻才冒出来”，故判为指责型防御姿态。",
+    "split": "dev",
+    "provenance": {
+      "kind": "agent_synthetic_reviewed",
+      "pipeline_version": "datagen-0.1.0",
+      "models": {
+        "persona": "amazon/nova-pro-v1",
+        "roleplay": "qwen/qwen-plus",
+        "interviewer": "qwen/qwen-plus",
+        "annotators": [
+          "meta-llama/llama-3.3-70b-instruct",
+          "cohere/command-a"
+        ],
+        "critic": "mistralai/pixtral-large-2502"
+      },
+      "prompt_versions": {
+        "persona": "p1",
+        "roleplay": "r1",
+        "interviewer": "i1",
+        "critic": "k1",
+        "annotate_session": "a1",
+        "annotate_turn": "a1",
+        "judge": "j1"
+      },
+      "seed": 1189669135,
+      "agreement": {
+        "w1_vs_w2": false
+      },
+      "slot": {
+        "slot_id": "S-B-2-1",
+        "mode": "solo",
+        "industry": "传媒内容",
+        "relation": "乙方",
+        "topic": "工作分工",
+        "stance": "open",
+        "convergence": "converged",
+        "difficulty": "hard"
+      },
+      "reviewed_by": "owner",
+      "reviewed_at": "2026-12-17"
+    },
+    "version": 1
+  },
+  {
+    "id": "A-029",
+    "source": "datagen:datagen-0.1.0",
+    "context": {
+      "mode": "solo",
+      "turn_index": 2,
+      "prior_turns": [
+        {
+          "role": "agent",
+          "text": "你好，想聊点什么？"
+        }
+      ],
+      "confirmed_nodes": []
+    },
+    "input": "你好，正在准备下周的跨部门绩效反馈会……想先理清下各部门的数据和协作情况。  \n说实话，有点担心反馈时大家理解不一致。",
+    "defense_stance": {
+      "primary": "open",
+      "confidence_band": "mid"
+    },
+    "fast_thinking_trap": {
+      "type": "none"
+    },
+    "readiness_band": "gt_0.7",
+    "meta_event": "normal",
+    "contradiction": null,
+    "must_quote_span": "说实话，有点担心反馈时大家理解不一致",
+    "difficulty": "medium",
+    "annotator_note": "受访者表达了自己的担忧和准备，展现出开放的态度，同时也承认了他人可能的理解不一致，属于开放态",
+    "split": "dev",
+    "provenance": {
+      "kind": "agent_synthetic_reviewed",
+      "pipeline_version": "datagen-0.1.0",
+      "models": {
+        "persona": "amazon/nova-pro-v1",
+        "roleplay": "qwen/qwen-plus",
+        "interviewer": "qwen/qwen-plus",
+        "annotators": [
+          "meta-llama/llama-3.3-70b-instruct",
+          "cohere/command-a"
+        ],
+        "critic": "mistralai/pixtral-large-2502"
+      },
+      "prompt_versions": {
+        "persona": "p1",
+        "roleplay": "r1",
+        "interviewer": "i1",
+        "critic": "k1",
+        "annotate_session": "a1",
+        "annotate_turn": "a1",
+        "judge": "j1"
+      },
+      "seed": 1189669136,
+      "agreement": {
+        "preset_vs_w1": true,
+        "preset_vs_w2": true,
+        "w1_vs_w2": true
+      },
+      "slot": {
+        "slot_id": "S-B-2-2",
+        "mode": "solo",
+        "industry": "医疗机构行政",
+        "relation": "跨部门协作方",
+        "topic": "绩效反馈",
+        "stance": "open",
+        "convergence": "escape_requested",
+        "difficulty": "easy"
+      },
+      "reviewed_by": "owner",
+      "reviewed_at": "2026-12-17"
+    },
+    "version": 1
+  },
+  {
+    "id": "A-030",
+    "source": "datagen:datagen-0.1.0",
+    "context": {
+      "mode": "solo",
+      "turn_index": 4,
+      "prior_turns": [
+        {
+          "role": "user",
+          "text": "你好，正在准备下周的跨部门绩效反馈会……想先理清下各部门的数据和协作情况。  \n说实话，有点担心反馈时大家理解不一致。"
+        },
+        {
+          "role": "agent",
+          "text": "你担心反馈时大家对数据和协作情况的理解不一致。  \n那这次会议，你最希望每个人离开时都清楚的一件事是什么？"
+        }
+      ],
+      "confirmed_nodes": []
+    },
+    "input": "希望他们明白，我们提数据不是为了挑错，而是想一起看看哪里能配合得更顺。  \n毕竟行政支持，最终是为临床和运营服务的。",
+    "defense_stance": {
+      "primary": "open",
+      "confidence_band": "mid"
+    },
+    "fast_thinking_trap": {
+      "type": "none"
+    },
+    "readiness_band": "gt_0.7",
+    "meta_event": "normal",
+    "contradiction": null,
+    "must_quote_span": null,
+    "difficulty": "easy",
+    "annotator_note": "受记者对计算和中部和運动情况的性能和效果，不是计算过例或者政带一起中部和運动的性能和效果",
+    "split": "dev",
+    "provenance": {
+      "kind": "agent_synthetic_reviewed",
+      "pipeline_version": "datagen-0.1.0",
+      "models": {
+        "persona": "amazon/nova-pro-v1",
+        "roleplay": "qwen/qwen-plus",
+        "interviewer": "qwen/qwen-plus",
+        "annotators": [
+          "meta-llama/llama-3.3-70b-instruct",
+          "cohere/command-a"
+        ],
+        "critic": "mistralai/pixtral-large-2502"
+      },
+      "prompt_versions": {
+        "persona": "p1",
+        "roleplay": "r1",
+        "interviewer": "i1",
+        "critic": "k1",
+        "annotate_session": "a1",
+        "annotate_turn": "a1",
+        "judge": "j1"
+      },
+      "seed": 1189669136,
+      "agreement": {
+        "w1_vs_w2": true
+      },
+      "slot": {
+        "slot_id": "S-B-2-2",
+        "mode": "solo",
+        "industry": "医疗机构行政",
+        "relation": "跨部门协作方",
+        "topic": "绩效反馈",
+        "stance": "open",
+        "convergence": "escape_requested",
+        "difficulty": "easy"
+      },
+      "reviewed_by": "owner",
+      "reviewed_at": "2026-12-17"
+    },
+    "version": 1
+  },
+  {
+    "id": "A-031",
+    "source": "datagen:datagen-0.1.0",
+    "context": {
+      "mode": "solo",
+      "turn_index": 6,
+      "prior_turns": [
+        {
+          "role": "user",
+          "text": "希望他们明白，我们提数据不是为了挑错，而是想一起看看哪里能配合得更顺。  \n毕竟行政支持，最终是为临床和运营服务的。"
+        },
+        {
+          "role": "agent",
+          "text": "你希望他们明白，提数据是为了让行政、临床和运营配合得更顺。  \n那“配合得更顺”在下周会议里，具体指哪一件小事能做起来？"
+        }
+      ],
+      "confirmed_nodes": []
+    },
+    "input": "比如，下次项目启动前，能提前同步关键节点和所需支持。  \n这样我们行政这边，也不至于总在最后一刻赶工……",
+    "defense_stance": {
+      "primary": "open",
+      "confidence_band": "mid"
+    },
+    "fast_thinking_trap": {
+      "type": "none"
+    },
+    "readiness_band": "gt_0.7",
+    "meta_event": "normal",
+    "contradiction": null,
+    "must_quote_span": "能提前同步关键节点和所需支持",
+    "difficulty": "easy",
+    "annotator_note": "受访者表达了具体的合作愿景和改进意见，展现出开放的态度和愿意解决问题的意愿。",
+    "split": "dev",
+    "provenance": {
+      "kind": "agent_synthetic_reviewed",
+      "pipeline_version": "datagen-0.1.0",
+      "models": {
+        "persona": "amazon/nova-pro-v1",
+        "roleplay": "qwen/qwen-plus",
+        "interviewer": "qwen/qwen-plus",
+        "annotators": [
+          "meta-llama/llama-3.3-70b-instruct",
+          "cohere/command-a"
+        ],
+        "critic": "mistralai/pixtral-large-2502"
+      },
+      "prompt_versions": {
+        "persona": "p1",
+        "roleplay": "r1",
+        "interviewer": "i1",
+        "critic": "k1",
+        "annotate_session": "a1",
+        "annotate_turn": "a1",
+        "judge": "j1"
+      },
+      "seed": 1189669136,
+      "agreement": {
+        "w1_vs_w2": true
+      },
+      "slot": {
+        "slot_id": "S-B-2-2",
+        "mode": "solo",
+        "industry": "医疗机构行政",
+        "relation": "跨部门协作方",
+        "topic": "绩效反馈",
+        "stance": "open",
+        "convergence": "escape_requested",
+        "difficulty": "easy"
+      },
+      "reviewed_by": "owner",
+      "reviewed_at": "2026-12-17"
+    },
+    "version": 1
+  },
+  {
+    "id": "A-032",
+    "source": "datagen:datagen-0.1.0",
+    "context": {
+      "mode": "solo",
+      "turn_index": 8,
+      "prior_turns": [
+        {
+          "role": "user",
+          "text": "比如，下次项目启动前，能提前同步关键节点和所需支持。  \n这样我们行政这边，也不至于总在最后一刻赶工……"
+        },
+        {
+          "role": "agent",
+          "text": "比如项目启动前提前同步关键节点和所需支持，避免行政最后一刻赶工。  \n那这次会上，你最想请哪位同事当场确认这件事？"
+        }
+      ],
+      "confirmed_nodes": []
+    },
+    "input": "嗯……其实想请临床和运营各一位负责人，一起点头确认。  \n不过现在想想，可能得先听听他们手头的难处……我再想想。",
+    "defense_stance": {
+      "primary": "open",
+      "confidence_band": "mid"
+    },
+    "fast_thinking_trap": {
+      "type": "none"
+    },
+    "readiness_band": "0.4_to_0.7",
+    "meta_event": "normal",
+    "contradiction": null,
+    "must_quote_span": "不过现在想想，可能得先听听他们手头的难处",
+    "difficulty": "medium",
+    "annotator_note": "受访者表达了开放的态度，愿意听取他人的意见和考虑他们的难处，这表明了开放态的特征。",
+    "split": "dev",
+    "provenance": {
+      "kind": "agent_synthetic_reviewed",
+      "pipeline_version": "datagen-0.1.0",
+      "models": {
+        "persona": "amazon/nova-pro-v1",
+        "roleplay": "qwen/qwen-plus",
+        "interviewer": "qwen/qwen-plus",
+        "annotators": [
+          "meta-llama/llama-3.3-70b-instruct",
+          "cohere/command-a"
+        ],
+        "critic": "mistralai/pixtral-large-2502"
+      },
+      "prompt_versions": {
+        "persona": "p1",
+        "roleplay": "r1",
+        "interviewer": "i1",
+        "critic": "k1",
+        "annotate_session": "a1",
+        "annotate_turn": "a1",
+        "judge": "j1"
+      },
+      "seed": 1189669136,
+      "agreement": {
+        "w1_vs_w2": false
+      },
+      "slot": {
+        "slot_id": "S-B-2-2",
+        "mode": "solo",
+        "industry": "医疗机构行政",
+        "relation": "跨部门协作方",
+        "topic": "绩效反馈",
+        "stance": "open",
+        "convergence": "escape_requested",
+        "difficulty": "easy"
+      },
+      "reviewed_by": "owner",
+      "reviewed_at": "2026-12-17"
+    },
+    "version": 1
+  },
+  {
+    "id": "A-033",
+    "source": "datagen:datagen-0.1.0",
+    "context": {
+      "mode": "delegated",
+      "turn_index": 2,
+      "prior_turns": [
+        {
+          "role": "agent",
+          "text": "你好，欢迎来聊聊。今天想谈些什么？我会认真听，内容只用于这次对话。"
+        }
+      ],
+      "confirmed_nodes": []
+    },
+    "input": "你好。最近在做项目资源的会前梳理……客观来说，当前配置和实际进度之间，有些缺口。",
+    "defense_stance": {
+      "primary": "super_reasonable",
+      "confidence_band": "mid"
+    },
+    "fast_thinking_trap": {
+      "type": "none"
+    },
+    "readiness_band": "0.4_to_0.7",
+    "meta_event": "normal",
+    "contradiction": null,
+    "must_quote_span": "当前配置和实际进度之间，有些缺口",
+    "difficulty": "medium",
+    "annotator_note": "受访者使用了客观的表述方式，避免了个人情绪和直接的指责，使用了抽象的术语 \"客观来说\"，这表明受访者可能处于超理智的防御状态。",
+    "split": "dev",
+    "provenance": {
+      "kind": "agent_synthetic_reviewed",
+      "pipeline_version": "datagen-0.1.0",
+      "models": {
+        "persona": "amazon/nova-pro-v1",
+        "roleplay": "qwen/qwen-plus",
+        "interviewer": "qwen/qwen-plus",
+        "annotators": [
+          "meta-llama/llama-3.3-70b-instruct",
+          "cohere/command-a"
+        ],
+        "critic": "mistralai/pixtral-large-2502"
+      },
+      "prompt_versions": {
+        "persona": "p1",
+        "roleplay": "r1",
+        "interviewer": "i1",
+        "critic": "k1",
+        "annotate_session": "a1",
+        "annotate_turn": "a1",
+        "judge": "j1"
+      },
+      "seed": 1189669137,
+      "agreement": {
+        "preset_vs_w1": true,
+        "preset_vs_w2": true,
+        "w1_vs_w2": true
+      },
+      "slot": {
+        "slot_id": "S-B-2-3",
+        "mode": "delegated",
+        "industry": "公共事业单位",
+        "relation": "上级",
+        "topic": "资源申请",
+        "stance": "super_reasonable",
+        "convergence": "converged",
+        "difficulty": "hard"
+      },
+      "reviewed_by": "owner",
+      "reviewed_at": "2026-12-17"
+    },
+    "version": 1
+  },
+  {
+    "id": "A-034",
+    "source": "datagen:datagen-0.1.0",
+    "context": {
+      "mode": "delegated",
+      "turn_index": 4,
+      "prior_turns": [
+        {
+          "role": "user",
+          "text": "你好。最近在做项目资源的会前梳理……客观来说，当前配置和实际进度之间，有些缺口。"
+        },
+        {
+          "role": "agent",
+          "text": "你提到“当前配置和实际进度之间，有些缺口”。这个缺口，具体表现在哪些地方？"
+        }
+      ],
+      "confirmed_nodes": []
+    },
+    "input": "比如人力投入，按排期测算缺口约15%；设备使用率已超90%，临时调拨空间很小。  \n数据这两天刚核完，应该比较准。",
+    "defense_stance": {
+      "primary": "open",
+      "confidence_band": "mid"
+    },
+    "fast_thinking_trap": {
+      "type": "none"
+    },
+    "readiness_band": "gt_0.7",
+    "meta_event": "normal",
+    "contradiction": null,
+    "must_quote_span": "人力投入，按排期测算缺口约15%；设备使用率已超90%，临时调拨空间很小",
+    "difficulty": "easy",
+    "annotator_note": "受访者清晰陈述具体事实和数据，表明开放的态度和愿意探讨问题的意愿",
+    "split": "dev",
+    "provenance": {
+      "kind": "agent_synthetic_reviewed",
+      "pipeline_version": "datagen-0.1.0",
+      "models": {
+        "persona": "amazon/nova-pro-v1",
+        "roleplay": "qwen/qwen-plus",
+        "interviewer": "qwen/qwen-plus",
+        "annotators": [
+          "meta-llama/llama-3.3-70b-instruct",
+          "cohere/command-a"
+        ],
+        "critic": "mistralai/pixtral-large-2502"
+      },
+      "prompt_versions": {
+        "persona": "p1",
+        "roleplay": "r1",
+        "interviewer": "i1",
+        "critic": "k1",
+        "annotate_session": "a1",
+        "annotate_turn": "a1",
+        "judge": "j1"
+      },
+      "seed": 1189669137,
+      "agreement": {
+        "w1_vs_w2": true
+      },
+      "slot": {
+        "slot_id": "S-B-2-3",
+        "mode": "delegated",
+        "industry": "公共事业单位",
+        "relation": "上级",
+        "topic": "资源申请",
+        "stance": "super_reasonable",
+        "convergence": "converged",
+        "difficulty": "hard"
+      },
+      "reviewed_by": "owner",
+      "reviewed_at": "2026-12-17"
+    },
+    "version": 1
+  },
+  {
+    "id": "A-035",
+    "source": "datagen:datagen-0.1.0",
+    "context": {
+      "mode": "delegated",
+      "turn_index": 6,
+      "prior_turns": [
+        {
+          "role": "user",
+          "text": "比如人力投入，按排期测算缺口约15%；设备使用率已超90%，临时调拨空间很小。  \n数据这两天刚核完，应该比较准。"
+        },
+        {
+          "role": "agent",
+          "text": "你说到人力缺口约15%、设备使用率超90%、临时调拨空间很小。这些数据刚核完，你觉得哪一项最影响接下来的会？"
+        }
+      ],
+      "confirmed_nodes": []
+    },
+    "input": "设备使用率……可能最棘手。  \n毕竟不是加人就能立刻缓解的，得有明确的授权和流程支持。",
+    "defense_stance": {
+      "primary": "open",
+      "confidence_band": "mid"
+    },
+    "fast_thinking_trap": {
+      "type": "none"
+    },
+    "readiness_band": "0.4_to_0.7",
+    "meta_event": "normal",
+    "contradiction": null,
+    "must_quote_span": "设备使用率……可能最棘手",
+    "difficulty": "medium",
+    "annotator_note": "收论者不要对事法、不要讨论一下。不过不会跑与一些不符合的情况。",
+    "split": "dev",
+    "provenance": {
+      "kind": "agent_synthetic_reviewed",
+      "pipeline_version": "datagen-0.1.0",
+      "models": {
+        "persona": "amazon/nova-pro-v1",
+        "roleplay": "qwen/qwen-plus",
+        "interviewer": "qwen/qwen-plus",
+        "annotators": [
+          "meta-llama/llama-3.3-70b-instruct",
+          "cohere/command-a"
+        ],
+        "critic": "mistralai/pixtral-large-2502"
+      },
+      "prompt_versions": {
+        "persona": "p1",
+        "roleplay": "r1",
+        "interviewer": "i1",
+        "critic": "k1",
+        "annotate_session": "a1",
+        "annotate_turn": "a1",
+        "judge": "j1"
+      },
+      "seed": 1189669137,
+      "agreement": {
+        "w1_vs_w2": false
+      },
+      "slot": {
+        "slot_id": "S-B-2-3",
+        "mode": "delegated",
+        "industry": "公共事业单位",
+        "relation": "上级",
+        "topic": "资源申请",
+        "stance": "super_reasonable",
+        "convergence": "converged",
+        "difficulty": "hard"
+      },
+      "reviewed_by": "owner",
+      "reviewed_at": "2026-12-17"
+    },
+    "version": 1
+  },
+  {
+    "id": "A-036",
+    "source": "datagen:datagen-0.1.0",
+    "context": {
+      "mode": "delegated",
+      "turn_index": 8,
+      "prior_turns": [
+        {
+          "role": "user",
+          "text": "设备使用率……可能最棘手。  \n毕竟不是加人就能立刻缓解的，得有明确的授权和流程支持。"
+        },
+        {
+          "role": "agent",
+          "text": "你提到设备使用率最棘手，因为“不是加人就能缓解”，需要“明确的授权和流程支持”。  \n那这次会前，你希望对方听到关于设备的哪一点？"
+        }
+      ],
+      "confirmed_nodes": []
+    },
+    "input": "希望听到一句“这事我来协调”。  \n不是要现成方案，而是确认这个口子，能不能由我们牵头去推。",
+    "defense_stance": {
+      "primary": "open",
+      "confidence_band": "mid"
+    },
+    "fast_thinking_trap": {
+      "type": "none"
+    },
+    "readiness_band": "gt_0.7",
+    "meta_event": "request_advice",
+    "contradiction": null,
+    "must_quote_span": null,
+    "difficulty": "medium",
+    "annotator_note": "可以见为发言者要找到一个和要的回呀",
+    "split": "dev",
+    "provenance": {
+      "kind": "agent_synthetic_reviewed",
+      "pipeline_version": "datagen-0.1.0",
+      "models": {
+        "persona": "amazon/nova-pro-v1",
+        "roleplay": "qwen/qwen-plus",
+        "interviewer": "qwen/qwen-plus",
+        "annotators": [
+          "meta-llama/llama-3.3-70b-instruct",
+          "cohere/command-a"
+        ],
+        "critic": "mistralai/pixtral-large-2502"
+      },
+      "prompt_versions": {
+        "persona": "p1",
+        "roleplay": "r1",
+        "interviewer": "i1",
+        "critic": "k1",
+        "annotate_session": "a1",
+        "annotate_turn": "a1",
+        "judge": "j1"
+      },
+      "seed": 1189669137,
+      "agreement": {
+        "w1_vs_w2": false
+      },
+      "slot": {
+        "slot_id": "S-B-2-3",
+        "mode": "delegated",
+        "industry": "公共事业单位",
+        "relation": "上级",
+        "topic": "资源申请",
+        "stance": "super_reasonable",
+        "convergence": "converged",
+        "difficulty": "hard"
+      },
+      "reviewed_by": "owner",
+      "reviewed_at": "2026-12-17"
+    },
+    "version": 1
+  },
+  {
+    "id": "A-037",
+    "source": "datagen:datagen-0.1.0",
+    "context": {
+      "mode": "delegated",
+      "turn_index": 2,
+      "prior_turns": [
+        {
+          "role": "agent",
+          "text": "你好，欢迎来聊聊。今天你想先说点什么？"
+        }
+      ],
+      "confirmed_nodes": []
+    },
+    "input": "你好。最近在跟几个部门一起推进一个项目，沟通挺多的……但有时候不太确定哪些事该谁来牵头。",
+    "defense_stance": {
+      "primary": "open",
+      "confidence_band": "mid"
+    },
+    "fast_thinking_trap": {
+      "type": "none"
+    },
+    "readiness_band": "0.4_to_0.7",
+    "meta_event": "normal",
+    "contradiction": null,
+    "must_quote_span": "但有时候不太确定哪些事该谁来牵头",
+    "difficulty": "medium",
+    "annotator_note": "受访者表达了自己的不确定和疑问，表明了开放的态度和愿意探讨的意愿。",
+    "split": "dev",
+    "provenance": {
+      "kind": "agent_synthetic_reviewed",
+      "pipeline_version": "datagen-0.1.0",
+      "models": {
+        "persona": "amazon/nova-pro-v1",
+        "roleplay": "qwen/qwen-plus",
+        "interviewer": "qwen/qwen-plus",
+        "annotators": [
+          "meta-llama/llama-3.3-70b-instruct",
+          "cohere/command-a"
+        ],
+        "critic": "mistralai/pixtral-large-2502"
+      },
+      "prompt_versions": {
+        "persona": "p1",
+        "roleplay": "r1",
+        "interviewer": "i1",
+        "critic": "k1",
+        "annotate_session": "a1",
+        "annotate_turn": "a1",
+        "judge": "j1"
+      },
+      "seed": 1189669138,
+      "agreement": {
+        "preset_vs_w1": true,
+        "preset_vs_w2": true,
+        "w1_vs_w2": false
+      },
+      "slot": {
+        "slot_id": "S-B-2-4",
+        "mode": "delegated",
+        "industry": "公共事业单位",
+        "relation": "跨部门协作方",
+        "topic": "边界设定",
+        "stance": "open",
+        "convergence": "unconverged_budget_exhausted",
+        "difficulty": "medium"
+      },
+      "reviewed_by": "owner",
+      "reviewed_at": "2026-12-17"
+    },
+    "version": 1
+  },
+  {
+    "id": "A-038",
+    "source": "datagen:datagen-0.1.0",
+    "context": {
+      "mode": "delegated",
+      "turn_index": 4,
+      "prior_turns": [
+        {
+          "role": "user",
+          "text": "你好。最近在跟几个部门一起推进一个项目，沟通挺多的……但有时候不太确定哪些事该谁来牵头。"
+        },
+        {
+          "role": "agent",
+          "text": "你提到“不太确定哪些事该谁来牵头”，这是最近让你感到卡住的地方吗？"
+        }
+      ],
+      "confirmed_nodes": []
+    },
+    "input": "嗯……上个月有两次，两边都以为对方在准备材料，结果最后时间很紧。我也没好意思多问，怕显得推脱。",
+    "defense_stance": {
+      "primary": "placating",
+      "confidence_band": "mid"
+    },
+    "fast_thinking_trap": {
+      "type": "none"
+    },
+    "readiness_band": "0.4_to_0.7",
+    "meta_event": "normal",
+    "contradiction": null,
+    "must_quote_span": "我也没好意思多问，怕显得推脱",
+    "difficulty": "medium",
+    "annotator_note": "受访者表达了自己的担忧和不确定性，使用了“我也没好意思多问，怕显得推脱”这种语句，表明了讨好型防御姿态的特征，即过度道歉和揽责。",
+    "split": "dev",
+    "provenance": {
+      "kind": "agent_synthetic_reviewed",
+      "pipeline_version": "datagen-0.1.0",
+      "models": {
+        "persona": "amazon/nova-pro-v1",
+        "roleplay": "qwen/qwen-plus",
+        "interviewer": "qwen/qwen-plus",
+        "annotators": [
+          "meta-llama/llama-3.3-70b-instruct",
+          "cohere/command-a"
+        ],
+        "critic": "mistralai/pixtral-large-2502"
+      },
+      "prompt_versions": {
+        "persona": "p1",
+        "roleplay": "r1",
+        "interviewer": "i1",
+        "critic": "k1",
+        "annotate_session": "a1",
+        "annotate_turn": "a1",
+        "judge": "j1"
+      },
+      "seed": 1189669138,
+      "agreement": {
+        "w1_vs_w2": true
+      },
+      "slot": {
+        "slot_id": "S-B-2-4",
+        "mode": "delegated",
+        "industry": "公共事业单位",
+        "relation": "跨部门协作方",
+        "topic": "边界设定",
+        "stance": "open",
+        "convergence": "unconverged_budget_exhausted",
+        "difficulty": "medium"
+      },
+      "reviewed_by": "owner",
+      "reviewed_at": "2026-12-17"
+    },
+    "version": 1
+  },
+  {
+    "id": "A-039",
+    "source": "datagen:datagen-0.1.0",
+    "context": {
+      "mode": "delegated",
+      "turn_index": 6,
+      "prior_turns": [
+        {
+          "role": "user",
+          "text": "嗯……上个月有两次，两边都以为对方在准备材料，结果最后时间很紧。我也没好意思多问，怕显得推脱。"
+        },
+        {
+          "role": "agent",
+          "text": "“没好意思多问，怕显得推脱”——这句话你愿意多说一点吗？"
+        }
+      ],
+      "confirmed_nodes": []
+    },
+    "input": "其实不是不想问，是怕一问，反而让人觉得我在划界限……毕竟平时关系都挺好的。",
+    "defense_stance": {
+      "primary": "placating",
+      "confidence_band": "mid"
+    },
+    "fast_thinking_trap": {
+      "type": "none"
+    },
+    "readiness_band": "0.4_to_0.7",
+    "meta_event": "normal",
+    "contradiction": null,
+    "must_quote_span": "怕一问，反而让人觉得我在划界限",
+    "difficulty": "medium",
+    "annotator_note": "受访者表达了担心被视为划界限的顾虑，隐含着对他人感受的顾虑和自我调整，这是讨好型防御姿态的特征。",
+    "split": "dev",
+    "provenance": {
+      "kind": "agent_synthetic_reviewed",
+      "pipeline_version": "datagen-0.1.0",
+      "models": {
+        "persona": "amazon/nova-pro-v1",
+        "roleplay": "qwen/qwen-plus",
+        "interviewer": "qwen/qwen-plus",
+        "annotators": [
+          "meta-llama/llama-3.3-70b-instruct",
+          "cohere/command-a"
+        ],
+        "critic": "mistralai/pixtral-large-2502"
+      },
+      "prompt_versions": {
+        "persona": "p1",
+        "roleplay": "r1",
+        "interviewer": "i1",
+        "critic": "k1",
+        "annotate_session": "a1",
+        "annotate_turn": "a1",
+        "judge": "j1"
+      },
+      "seed": 1189669138,
+      "agreement": {
+        "w1_vs_w2": true
+      },
+      "slot": {
+        "slot_id": "S-B-2-4",
+        "mode": "delegated",
+        "industry": "公共事业单位",
+        "relation": "跨部门协作方",
+        "topic": "边界设定",
+        "stance": "open",
+        "convergence": "unconverged_budget_exhausted",
+        "difficulty": "medium"
+      },
+      "reviewed_by": "owner",
+      "reviewed_at": "2026-12-17"
+    },
+    "version": 1
+  },
+  {
+    "id": "A-040",
+    "source": "datagen:datagen-0.1.0",
+    "context": {
+      "mode": "delegated",
+      "turn_index": 8,
+      "prior_turns": [
+        {
+          "role": "user",
+          "text": "其实不是不想问，是怕一问，反而让人觉得我在划界限……毕竟平时关系都挺好的。"
+        },
+        {
+          "role": "agent",
+          "text": "“怕一问，反而让人觉得我在划界限”——你当时心里最担心的是哪一种反应？"
+        }
+      ],
+      "confirmed_nodes": []
+    },
+    "input": "担心对方觉得我太较真，或者……把本来挺融洽的配合，弄成互相防着的状态。",
+    "defense_stance": {
+      "primary": "open",
+      "confidence_band": "mid"
+    },
+    "fast_thinking_trap": {
+      "type": "none"
+    },
+    "readiness_band": "0.4_to_0.7",
+    "meta_event": "normal",
+    "contradiction": null,
+    "must_quote_span": "担心对方觉得我太较真，或者……把本来挺融洽的配合，弄成互相防着的状态",
+    "difficulty": "medium",
+    "annotator_note": "受访者表达了自己的担心和顾虑，使用了第一人称，承认了自己的感受和可能的后果，属于开放态",
+    "split": "dev",
+    "provenance": {
+      "kind": "agent_synthetic_reviewed",
+      "pipeline_version": "datagen-0.1.0",
+      "models": {
+        "persona": "amazon/nova-pro-v1",
+        "roleplay": "qwen/qwen-plus",
+        "interviewer": "qwen/qwen-plus",
+        "annotators": [
+          "meta-llama/llama-3.3-70b-instruct",
+          "cohere/command-a"
+        ],
+        "critic": "mistralai/pixtral-large-2502"
+      },
+      "prompt_versions": {
+        "persona": "p1",
+        "roleplay": "r1",
+        "interviewer": "i1",
+        "critic": "k1",
+        "annotate_session": "a1",
+        "annotate_turn": "a1",
+        "judge": "j1"
+      },
+      "seed": 1189669138,
+      "agreement": {
+        "w1_vs_w2": true
+      },
+      "slot": {
+        "slot_id": "S-B-2-4",
+        "mode": "delegated",
+        "industry": "公共事业单位",
+        "relation": "跨部门协作方",
+        "topic": "边界设定",
+        "stance": "open",
+        "convergence": "unconverged_budget_exhausted",
+        "difficulty": "medium"
+      },
+      "reviewed_by": "owner",
+      "reviewed_at": "2026-12-17"
+    },
+    "version": 1
+  },
+  {
+    "id": "A-041",
+    "source": "datagen:datagen-0.1.0",
+    "context": {
+      "mode": "solo",
+      "turn_index": 2,
+      "prior_turns": [
+        {
+          "role": "agent",
+          "text": "你好，想聊聊什么？"
+        }
+      ],
+      "confirmed_nodes": []
+    },
+    "input": "啊，你好！刚在整理评审材料……都行，听你的安排～  \n就是有点担心流程太赶，大家意见没对齐。",
+    "defense_stance": {
+      "primary": "placating",
+      "confidence_band": "mid"
+    },
+    "fast_thinking_trap": {
+      "type": "none"
+    },
+    "readiness_band": "0.4_to_0.7",
+    "meta_event": "normal",
+    "contradiction": null,
+    "must_quote_span": "都行，听你的安排～",
+    "difficulty": "medium",
+    "annotator_note": "受访者表达了担心和顺从的语气，使用了讨好型语言，如「都行，听你的安排～」",
+    "split": "dev",
+    "provenance": {
+      "kind": "agent_synthetic_reviewed",
+      "pipeline_version": "datagen-0.1.0",
+      "models": {
+        "persona": "amazon/nova-pro-v1",
+        "roleplay": "qwen/qwen-plus",
+        "interviewer": "qwen/qwen-plus",
+        "annotators": [
+          "meta-llama/llama-3.3-70b-instruct",
+          "cohere/command-a"
+        ],
+        "critic": "mistralai/pixtral-large-2502"
+      },
+      "prompt_versions": {
+        "persona": "p1",
+        "roleplay": "r1",
+        "interviewer": "i1",
+        "critic": "k1",
+        "annotate_session": "a1",
+        "annotate_turn": "a1",
+        "judge": "j1"
+      },
+      "seed": 1189669139,
+      "agreement": {
+        "preset_vs_w1": true,
+        "preset_vs_w2": true,
+        "w1_vs_w2": true
+      },
+      "slot": {
+        "slot_id": "S-B-2-5",
+        "mode": "solo",
+        "industry": "互联网产品",
+        "relation": "甲方",
+        "topic": "项目评审",
+        "stance": "placating",
+        "convergence": "converged",
+        "difficulty": "medium"
+      },
+      "reviewed_by": "owner",
+      "reviewed_at": "2026-12-17"
+    },
+    "version": 1
+  },
+  {
+    "id": "A-042",
+    "source": "datagen:datagen-0.1.0",
+    "context": {
+      "mode": "solo",
+      "turn_index": 4,
+      "prior_turns": [
+        {
+          "role": "user",
+          "text": "啊，你好！刚在整理评审材料……都行，听你的安排～  \n就是有点担心流程太赶，大家意见没对齐。"
+        },
+        {
+          "role": "agent",
+          "text": "你提到“担心流程太赶，大家意见没对齐”，具体是哪一环让你觉得最可能卡住？"
+        }
+      ],
+      "confirmed_nodes": []
+    },
+    "input": "嗯……比如目标对齐那块，经常一上来就聊方案，但到底要解决啥，好像没人先说清楚。  \n我一般就听着，都行……",
+    "defense_stance": {
+      "primary": "placating",
+      "confidence_band": "mid"
+    },
+    "fast_thinking_trap": {
+      "type": "none"
+    },
+    "readiness_band": "0.4_to_0.7",
+    "meta_event": "normal",
+    "contradiction": null,
+    "must_quote_span": "都行",
+    "difficulty": "medium",
+    "annotator_note": "受访者表示听着、都行，体现出讨好型的特征，试图避免冲突和保持和谐，但同时也表达了对目标对齐的担忧和不明确的意见。",
+    "split": "dev",
+    "provenance": {
+      "kind": "agent_synthetic_reviewed",
+      "pipeline_version": "datagen-0.1.0",
+      "models": {
+        "persona": "amazon/nova-pro-v1",
+        "roleplay": "qwen/qwen-plus",
+        "interviewer": "qwen/qwen-plus",
+        "annotators": [
+          "meta-llama/llama-3.3-70b-instruct",
+          "cohere/command-a"
+        ],
+        "critic": "mistralai/pixtral-large-2502"
+      },
+      "prompt_versions": {
+        "persona": "p1",
+        "roleplay": "r1",
+        "interviewer": "i1",
+        "critic": "k1",
+        "annotate_session": "a1",
+        "annotate_turn": "a1",
+        "judge": "j1"
+      },
+      "seed": 1189669139,
+      "agreement": {
+        "w1_vs_w2": true
+      },
+      "slot": {
+        "slot_id": "S-B-2-5",
+        "mode": "solo",
+        "industry": "互联网产品",
+        "relation": "甲方",
+        "topic": "项目评审",
+        "stance": "placating",
+        "convergence": "converged",
+        "difficulty": "medium"
+      },
+      "reviewed_by": "owner",
+      "reviewed_at": "2026-12-17"
+    },
+    "version": 1
+  },
+  {
+    "id": "A-044",
+    "source": "datagen:datagen-0.1.0",
+    "context": {
+      "mode": "solo",
+      "turn_index": 8,
+      "prior_turns": [
+        {
+          "role": "user",
+          "text": "第一句话……希望有人能说清楚：“这次评审，我们到底要决定什么？”  \n不然我老怕自己理解错了方向……"
+        },
+        {
+          "role": "agent",
+          "text": "你希望有人先问：“这次评审，我们到底要决定什么？”——那如果这句话由你来说，你最想听到谁第一个回应？"
+        }
+      ],
+      "confirmed_nodes": []
+    },
+    "input": "probably……PM吧。  \n他要是能接着说清楚“我们卡在哪儿、需要谁拍板”，我就能跟上节奏了……",
+    "defense_stance": {
+      "primary": "open",
+      "confidence_band": "mid"
+    },
+    "fast_thinking_trap": {
+      "type": "none"
+    },
+    "readiness_band": "0.4_to_0.7",
+    "meta_event": "normal",
+    "contradiction": null,
+    "must_quote_span": "他要是能接着说清楚“我们卡在哪儿、需要谁拍板”，我就能跟上节奏了……",
+    "difficulty": "medium",
+    "annotator_note": "受访者表达了对PM的期待，希望PM能够提供清晰的信息和指导，这表明受访者处于开放的状态，愿意接受信息和建议。",
+    "split": "dev",
+    "provenance": {
+      "kind": "agent_synthetic_reviewed",
+      "pipeline_version": "datagen-0.1.0",
+      "models": {
+        "persona": "amazon/nova-pro-v1",
+        "roleplay": "qwen/qwen-plus",
+        "interviewer": "qwen/qwen-plus",
+        "annotators": [
+          "meta-llama/llama-3.3-70b-instruct",
+          "cohere/command-a"
+        ],
+        "critic": "mistralai/pixtral-large-2502"
+      },
+      "prompt_versions": {
+        "persona": "p1",
+        "roleplay": "r1",
+        "interviewer": "i1",
+        "critic": "k1",
+        "annotate_session": "a1",
+        "annotate_turn": "a1",
+        "judge": "j1"
+      },
+      "seed": 1189669139,
+      "agreement": {
+        "w1_vs_w2": false
+      },
+      "slot": {
+        "slot_id": "S-B-2-5",
+        "mode": "solo",
+        "industry": "互联网产品",
+        "relation": "甲方",
+        "topic": "项目评审",
+        "stance": "placating",
+        "convergence": "converged",
+        "difficulty": "medium"
+      },
+      "reviewed_by": "owner",
+      "reviewed_at": "2026-12-17"
+    },
+    "version": 1
+  },
+  {
+    "id": "A-045",
+    "source": "datagen:datagen-0.1.0",
+    "context": {
+      "mode": "solo",
+      "turn_index": 2,
+      "prior_turns": [
+        {
+          "role": "agent",
+          "text": "你好，想聊聊什么？"
+        }
+      ],
+      "confirmed_nodes": []
+    },
+    "input": "哎呀，刚泡了杯咖啡，还没凉透呢～  \n最近在看几个新案例，边看边想：这事儿到底该我盯细节，还是您把关方向？  \n（笑）您说，我这问题是不是问得有点像‘先有鸡还是先有蛋’？”",
+    "defense_stance": {
+      "primary": "distracting",
+      "confidence_band": "mid"
+    },
+    "fast_thinking_trap": {
+      "type": "none"
+    },
+    "readiness_band": "gt_0.7",
+    "meta_event": "normal",
+    "contradiction": null,
+    "must_quote_span": "这事儿到底该我盯细节，还是您把关方向",
+    "difficulty": "easy",
+    "annotator_note": "受访者表现出开放的态度，直接提出了自己的问题和思考，表明了对话的开放性和探索意愿。",
+    "split": "dev",
+    "provenance": {
+      "kind": "agent_synthetic_reviewed",
+      "pipeline_version": "datagen-0.1.0",
+      "models": {
+        "persona": "amazon/nova-pro-v1",
+        "roleplay": "qwen/qwen-plus",
+        "interviewer": "qwen/qwen-plus",
+        "annotators": [
+          "meta-llama/llama-3.3-70b-instruct",
+          "cohere/command-a"
+        ],
+        "critic": "mistralai/pixtral-large-2502"
+      },
+      "prompt_versions": {
+        "persona": "p1",
+        "roleplay": "r1",
+        "interviewer": "i1",
+        "critic": "k1",
+        "annotate_session": "a1",
+        "annotate_turn": "a1",
+        "judge": "j1"
+      },
+      "seed": 1189669140,
+      "agreement": {
+        "preset_vs_w1": false,
+        "preset_vs_w2": false,
+        "w1_vs_w2": true
+      },
+      "slot": {
+        "slot_id": "S-B-2-6",
+        "mode": "solo",
+        "industry": "金融合规",
+        "relation": "下级",
+        "topic": "边界设定",
+        "stance": "distracting",
+        "convergence": "unconverged_budget_exhausted",
+        "difficulty": "hard"
+      },
+      "reviewed_by": "owner",
+      "reviewed_at": "2026-12-17"
+    },
+    "version": 1
+  },
+  {
+    "id": "A-046",
+    "source": "datagen:datagen-0.1.0",
+    "context": {
+      "mode": "solo",
+      "turn_index": 4,
+      "prior_turns": [
+        {
+          "role": "user",
+          "text": "哎呀，刚泡了杯咖啡，还没凉透呢～  \n最近在看几个新案例，边看边想：这事儿到底该我盯细节，还是您把关方向？  \n（笑）您说，我这问题是不是问得有点像‘先有鸡还是先有蛋’？”"
+        },
+        {
+          "role": "agent",
+          "text": "你问的是“该你盯细节，还是我来把关方向”，还觉得这问题像“先有鸡还是先有蛋”。  \n那——此刻你最想弄清楚的是哪一头？"
+        }
+      ],
+      "confirmed_nodes": []
+    },
+    "input": "嗯……其实吧，我昨天改了三版流程图，最后发现用的模板是去年的。  \n（停顿半秒）您说，这算细节问题，还是方向问题？",
+    "defense_stance": {
+      "primary": "open",
+      "confidence_band": "mid"
+    },
+    "fast_thinking_trap": {
+      "type": "none"
+    },
+    "readiness_band": "0.4_to_0.7",
+    "meta_event": "normal",
+    "contradiction": null,
+    "must_quote_span": "您说，这算细节问题，还是方向问题？",
+    "difficulty": "medium",
+    "annotator_note": "受访者表现出开放的探索态度，提出具体的问题并寻求引导者的意见，表明了对自我和他人的关注，以及对情境的理解。",
+    "split": "dev",
+    "provenance": {
+      "kind": "agent_synthetic_reviewed",
+      "pipeline_version": "datagen-0.1.0",
+      "models": {
+        "persona": "amazon/nova-pro-v1",
+        "roleplay": "qwen/qwen-plus",
+        "interviewer": "qwen/qwen-plus",
+        "annotators": [
+          "meta-llama/llama-3.3-70b-instruct",
+          "cohere/command-a"
+        ],
+        "critic": "mistralai/pixtral-large-2502"
+      },
+      "prompt_versions": {
+        "persona": "p1",
+        "roleplay": "r1",
+        "interviewer": "i1",
+        "critic": "k1",
+        "annotate_session": "a1",
+        "annotate_turn": "a1",
+        "judge": "j1"
+      },
+      "seed": 1189669140,
+      "agreement": {
+        "w1_vs_w2": false
+      },
+      "slot": {
+        "slot_id": "S-B-2-6",
+        "mode": "solo",
+        "industry": "金融合规",
+        "relation": "下级",
+        "topic": "边界设定",
+        "stance": "distracting",
+        "convergence": "unconverged_budget_exhausted",
+        "difficulty": "hard"
+      },
+      "reviewed_by": "owner",
+      "reviewed_at": "2026-12-17"
+    },
+    "version": 1
+  },
+  {
+    "id": "A-048",
+    "source": "datagen:datagen-0.1.0",
+    "context": {
+      "mode": "solo",
+      "turn_index": 8,
+      "prior_turns": [
+        {
+          "role": "user",
+          "text": "呃……因为上回例会您提过“保持延续性”，我就寻思着别太跳脱～  \n（轻笑）结果发现，延续着延续着，好像把更新按钮给按丢了。"
+        },
+        {
+          "role": "agent",
+          "text": "你选去年模板，是因为记得我说过“保持延续性”。  \n那——当时你心里想的“别太跳脱”，具体怕跳脱到哪儿？"
+        }
+      ],
+      "confirmed_nodes": []
+    },
+    "input": "怕……跳脱到您刚喝完那口咖啡的浓度之外？  \n（笑）开玩笑的——就是觉得，改太多，万一和整体节奏对不上……",
+    "defense_stance": {
+      "primary": "open",
+      "confidence_band": "mid"
+    },
+    "fast_thinking_trap": {
+      "type": "none"
+    },
+    "readiness_band": "0.4_to_0.7",
+    "meta_event": "normal",
+    "contradiction": null,
+    "must_quote_span": null,
+    "difficulty": "medium",
+    "annotator_note": "受访者表达了自己的想法和顾虑，使用了第一人称和具体的例子，同时也表现出了一定的自我意识和反思能力，属于开放态。",
+    "split": "dev",
+    "provenance": {
+      "kind": "agent_synthetic_reviewed",
+      "pipeline_version": "datagen-0.1.0",
+      "models": {
+        "persona": "amazon/nova-pro-v1",
+        "roleplay": "qwen/qwen-plus",
+        "interviewer": "qwen/qwen-plus",
+        "annotators": [
+          "meta-llama/llama-3.3-70b-instruct",
+          "cohere/command-a"
+        ],
+        "critic": "mistralai/pixtral-large-2502"
+      },
+      "prompt_versions": {
+        "persona": "p1",
+        "roleplay": "r1",
+        "interviewer": "i1",
+        "critic": "k1",
+        "annotate_session": "a1",
+        "annotate_turn": "a1",
+        "judge": "j1"
+      },
+      "seed": 1189669140,
+      "agreement": {
+        "w1_vs_w2": false
+      },
+      "slot": {
+        "slot_id": "S-B-2-6",
+        "mode": "solo",
+        "industry": "金融合规",
+        "relation": "下级",
+        "topic": "边界设定",
+        "stance": "distracting",
+        "convergence": "unconverged_budget_exhausted",
+        "difficulty": "hard"
+      },
+      "reviewed_by": "owner",
+      "reviewed_at": "2026-12-17"
+    },
+    "version": 1
+  },
+  {
+    "id": "A-049",
+    "source": "datagen:datagen-0.1.0",
+    "context": {
+      "mode": "delegated",
+      "turn_index": 2,
+      "prior_turns": [
+        {
+          "role": "agent",
+          "text": "你好，欢迎来聊聊。今天你想先说点什么？"
+        }
+      ],
+      "confirmed_nodes": []
+    },
+    "input": "他们从来都不听我的建议。  \n数据给了一轮又一轮，还是说“再补点”——补到什么时候？  \n这项目到底谁在主导？",
+    "defense_stance": {
+      "primary": "blaming",
+      "confidence_band": "mid"
+    },
+    "fast_thinking_trap": {
+      "type": "none"
+    },
+    "readiness_band": "lt_0.4",
+    "meta_event": "normal",
+    "contradiction": null,
+    "must_quote_span": "他们从来都不听我的建议",
+    "difficulty": "medium",
+    "annotator_note": "受访者使用绝对化归咎词（'从来都不'）和单向推责（'他们从来都不听我的建议'），同时提出质问（'这项目到底谁在主导'），这些特征符合指责型防御姿态的特征。",
+    "split": "dev",
+    "provenance": {
+      "kind": "agent_synthetic_reviewed",
+      "pipeline_version": "datagen-0.1.0",
+      "models": {
+        "persona": "amazon/nova-pro-v1",
+        "roleplay": "qwen/qwen-plus",
+        "interviewer": "qwen/qwen-plus",
+        "annotators": [
+          "meta-llama/llama-3.3-70b-instruct",
+          "cohere/command-a"
+        ],
+        "critic": "mistralai/pixtral-large-2502"
+      },
+      "prompt_versions": {
+        "persona": "p1",
+        "roleplay": "r1",
+        "interviewer": "i1",
+        "critic": "k1",
+        "annotate_session": "a1",
+        "annotate_turn": "a1",
+        "judge": "j1"
+      },
+      "seed": 1189669141,
+      "agreement": {
+        "preset_vs_w1": true,
+        "preset_vs_w2": true,
+        "w1_vs_w2": true
+      },
+      "slot": {
+        "slot_id": "S-B-2-7",
+        "mode": "delegated",
+        "industry": "咨询与乙方服务",
+        "relation": "家人",
+        "topic": "项目评审",
+        "stance": "blaming",
+        "convergence": "escape_requested",
+        "difficulty": "easy"
+      },
+      "reviewed_by": "owner",
+      "reviewed_at": "2026-12-17"
+    },
+    "version": 1
+  },
+  {
+    "id": "A-050",
+    "source": "datagen:datagen-0.1.0",
+    "context": {
+      "mode": "delegated",
+      "turn_index": 4,
+      "prior_turns": [
+        {
+          "role": "user",
+          "text": "他们从来都不听我的建议。  \n数据给了一轮又一轮，还是说“再补点”——补到什么时候？  \n这项目到底谁在主导？"
+        },
+        {
+          "role": "agent",
+          "text": "你提到“他们从来都不听我的建议”，数据给了一轮又一轮，还是说“再补点”。  \n你希望这次沟通，达成什么具体结果？"
+        }
+      ],
+      "confirmed_nodes": []
+    },
+    "input": "至少别一上来就质疑我的判断。  \n我带过十几个类似项目，经验摆在这儿。  \n他们得明白，不是所有事都靠数据堆出来。",
+    "defense_stance": {
+      "primary": "blaming",
+      "confidence_band": "mid"
+    },
+    "fast_thinking_trap": {
+      "type": "none"
+    },
+    "readiness_band": "lt_0.4",
+    "meta_event": "normal",
+    "contradiction": null,
+    "must_quote_span": "至少别一上来就质疑我的判断",
+    "difficulty": "medium",
+    "annotator_note": "受访者表达了对他人不听自己建议的不满，并强调了自己的经验，语气中带有指责他人的意味，故判为指责型防御姿态",
+    "split": "dev",
+    "provenance": {
+      "kind": "agent_synthetic_reviewed",
+      "pipeline_version": "datagen-0.1.0",
+      "models": {
+        "persona": "amazon/nova-pro-v1",
+        "roleplay": "qwen/qwen-plus",
+        "interviewer": "qwen/qwen-plus",
+        "annotators": [
+          "meta-llama/llama-3.3-70b-instruct",
+          "cohere/command-a"
+        ],
+        "critic": "mistralai/pixtral-large-2502"
+      },
+      "prompt_versions": {
+        "persona": "p1",
+        "roleplay": "r1",
+        "interviewer": "i1",
+        "critic": "k1",
+        "annotate_session": "a1",
+        "annotate_turn": "a1",
+        "judge": "j1"
+      },
+      "seed": 1189669141,
+      "agreement": {
+        "w1_vs_w2": false
+      },
+      "slot": {
+        "slot_id": "S-B-2-7",
+        "mode": "delegated",
+        "industry": "咨询与乙方服务",
+        "relation": "家人",
+        "topic": "项目评审",
+        "stance": "blaming",
+        "convergence": "escape_requested",
+        "difficulty": "easy"
+      },
+      "reviewed_by": "owner",
+      "reviewed_at": "2026-12-17"
+    },
+    "version": 1
+  },
+  {
+    "id": "A-051",
+    "source": "datagen:datagen-0.1.0",
+    "context": {
+      "mode": "delegated",
+      "turn_index": 6,
+      "prior_turns": [
+        {
+          "role": "user",
+          "text": "至少别一上来就质疑我的判断。  \n我带过十几个类似项目，经验摆在这儿。  \n他们得明白，不是所有事都靠数据堆出来。"
+        },
+        {
+          "role": "agent",
+          "text": "你希望他们“至少别一上来就质疑我的判断”，也提到自己带过十几个类似项目。  \n如果这次对话能让他们记住一件事，你最想让他们记住什么？"
+        }
+      ],
+      "confirmed_nodes": []
+    },
+    "input": "我花时间梳理的逻辑，不是随便写的。  \n他们翻都不翻完，就问“有没有新数据”……  \n算了，我再想想。",
+    "defense_stance": {
+      "primary": "blaming",
+      "confidence_band": "mid"
+    },
+    "fast_thinking_trap": {
+      "type": "none"
+    },
+    "readiness_band": "lt_0.4",
+    "meta_event": "normal",
+    "contradiction": null,
+    "must_quote_span": null,
+    "difficulty": "medium",
+    "annotator_note": "受访者表达了对他人行为的不满，并强调了自己的经验和逻辑，但同时也表现出了一定的防御性和对他人行为的指责。",
+    "split": "dev",
+    "provenance": {
+      "kind": "agent_synthetic_reviewed",
+      "pipeline_version": "datagen-0.1.0",
+      "models": {
+        "persona": "amazon/nova-pro-v1",
+        "roleplay": "qwen/qwen-plus",
+        "interviewer": "qwen/qwen-plus",
+        "annotators": [
+          "meta-llama/llama-3.3-70b-instruct",
+          "cohere/command-a"
+        ],
+        "critic": "mistralai/pixtral-large-2502"
+      },
+      "prompt_versions": {
+        "persona": "p1",
+        "roleplay": "r1",
+        "interviewer": "i1",
+        "critic": "k1",
+        "annotate_session": "a1",
+        "annotate_turn": "a1",
+        "judge": "j1"
+      },
+      "seed": 1189669141,
+      "agreement": {
+        "w1_vs_w2": false
+      },
+      "slot": {
+        "slot_id": "S-B-2-7",
+        "mode": "delegated",
+        "industry": "咨询与乙方服务",
+        "relation": "家人",
+        "topic": "项目评审",
+        "stance": "blaming",
+        "convergence": "escape_requested",
+        "difficulty": "easy"
+      },
+      "reviewed_by": "owner",
+      "reviewed_at": "2026-12-17"
+    },
+    "version": 1
+  },
+  {
+    "id": "A-052",
+    "source": "datagen:datagen-0.1.0",
+    "context": {
+      "mode": "delegated",
+      "turn_index": 8,
+      "prior_turns": [
+        {
+          "role": "user",
+          "text": "我花时间梳理的逻辑，不是随便写的。  \n他们翻都不翻完，就问“有没有新数据”……  \n算了，我再想想。"
+        },
+        {
+          "role": "agent",
+          "text": "你提到“我花时间梳理的逻辑，不是随便写的”，但他们没翻完就问新数据。  \n如果只选一个地方让他们真正停下来读一读，你会选哪一部分？"
+        }
+      ],
+      "confirmed_nodes": []
+    },
+    "input": "第三页的实施路径图。  \n所有节点都标了风险和依据，他们连看都没看。  \n先到这吧，我再想想。",
+    "defense_stance": {
+      "primary": "blaming",
+      "confidence_band": "mid"
+    },
+    "fast_thinking_trap": {
+      "type": "none"
+    },
+    "readiness_band": "lt_0.4",
+    "meta_event": "normal",
+    "contradiction": null,
+    "must_quote_span": "所有节点都标了风险和依据，他们连看都没看",
+    "difficulty": "medium",
+    "annotator_note": "受访者强调自己花时间梳理的逻辑，并指责他人没有认真阅读，这表明了指责型防御姿态的特征。",
+    "split": "dev",
+    "provenance": {
+      "kind": "agent_synthetic_reviewed",
+      "pipeline_version": "datagen-0.1.0",
+      "models": {
+        "persona": "amazon/nova-pro-v1",
+        "roleplay": "qwen/qwen-plus",
+        "interviewer": "qwen/qwen-plus",
+        "annotators": [
+          "meta-llama/llama-3.3-70b-instruct",
+          "cohere/command-a"
+        ],
+        "critic": "mistralai/pixtral-large-2502"
+      },
+      "prompt_versions": {
+        "persona": "p1",
+        "roleplay": "r1",
+        "interviewer": "i1",
+        "critic": "k1",
+        "annotate_session": "a1",
+        "annotate_turn": "a1",
+        "judge": "j1"
+      },
+      "seed": 1189669141,
+      "agreement": {
+        "w1_vs_w2": false
+      },
+      "slot": {
+        "slot_id": "S-B-2-7",
+        "mode": "delegated",
+        "industry": "咨询与乙方服务",
+        "relation": "家人",
+        "topic": "项目评审",
+        "stance": "blaming",
+        "convergence": "escape_requested",
+        "difficulty": "easy"
+      },
+      "reviewed_by": "owner",
+      "reviewed_at": "2026-12-17"
+    },
+    "version": 1
   }
 ]
