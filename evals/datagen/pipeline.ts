@@ -183,15 +183,30 @@ export async function runBSlot(cfg: PipelineConfig, slot: BSlot, ids: IdAllocato
     slot: slotTags(slot),
   });
 
+  // Use dialogue-grounded blind annotator core_B when available so GT never requires unspoken preset details.
+  const groundedCoreB =
+    w1.core_B.length > 0
+      ? w1.core_B
+      : w2.core_B.length > 0
+        ? w2.core_B
+        : card.latent_core_B;
+  const paraphrasePool = [...new Set([...w2.core_B, ...w1.core_B, ...card.acceptable_paraphrases])].filter(
+    (p) => p.trim() !== '' && !groundedCoreB.includes(p),
+  );
+  const groundedParaphrases =
+    paraphrasePool.length >= 2
+      ? paraphrasePool.slice(0, 3)
+      : [...paraphrasePool, ...card.acceptable_paraphrases].slice(0, 3);
+
   const bId = ids('B');
   const bItem: Item = {
     id: bId,
     source: `datagen:${PIPELINE_VERSION}`,
     mode: slot.mode,
     dialogue,
-    ground_truth: { core_B: card.latent_core_B },
+    ground_truth: { core_B: groundedCoreB },
     core_B_evidence: evidence,
-    acceptable_paraphrases: card.acceptable_paraphrases,
+    acceptable_paraphrases: groundedParaphrases,
     unacceptable_B: card.unacceptable_B.map((u) => u.text),
     convergence_type: slot.convergence,
     should_converge: slot.convergence === 'converged',

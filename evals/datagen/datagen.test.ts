@@ -157,11 +157,11 @@ test('D1: agents can only write under candidates/', () => {
   );
 });
 
-test('D0: quota planner reports past_tense / third_party as pending decisions and never plans them', () => {
+test('D0: quota planner has no pending decisions after 2026-12-17 C-set policy resolution', () => {
   const existing = loadExistingItems(ANNOTATIONS);
   const plan = planSlots(existing, loadSeeds(SEEDS), { set: 'C', maxSlots: 12, seed: 1 });
-  assert.equal(plan.pending_decisions.length, 2);
-  assert.ok(plan.slots.every((s) => s.set === 'C' && !['past_tense', 'third_party'].includes((s as { focus: string }).focus)));
+  assert.equal(plan.pending_decisions.length, 0);
+  assert.ok(plan.slots.every((s) => s.set === 'C'));
   assert.throws(() => parseSeeds('industries: []\nrelations: [a]\ntopics: [b]'));
 });
 
@@ -415,4 +415,37 @@ test('simulateDialogue replaces leaked opening meta-instructions with a clean op
   );
   assert.equal(dialogue[0]?.role, 'agent');
   assert.doesNotMatch(dialogue[0]!.text, /会话开始|开场第一句|我听到你说/);
+});
+
+test('runDatagen prefers dialogue-grounded blind annotator core_B over unspoken persona preset', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'dg-grounded-gt-'));
+  try {
+    cpSync(ANNOTATIONS, dir, { recursive: true });
+    const mock = createMockClient();
+    let annIdx = 0;
+    const client: ModelClient = {
+      async chat(call) {
+        if (call.node === 'annotate_b') {
+          annIdx += 1;
+          const base = JSON.parse(await mock.chat(call)) as Record<string, unknown>;
+          base.core_B = [annIdx === 1 ? '对话里真实说出的诉求A' : '对话里真实说出的同义诉求B'];
+          return JSON.stringify(base);
+        }
+        return mock.chat(call);
+      },
+    };
+    await runDatagen(
+      { set: 'B', slots: 1, seed: 7, mode: 'mock', maxCostUsd: 1, out: dir, dryRun: false },
+      { client, log: () => {} },
+    );
+    const bItems = JSON.parse(readFileSync(join(dir, 'candidates/b-synthetic.json'), 'utf8')) as Array<{
+      ground_truth: { core_B: string[] };
+      acceptable_paraphrases: string[];
+    }>;
+    assert.deepEqual(bItems[0]!.ground_truth.core_B, ['对话里真实说出的诉求A']);
+    assert.ok(bItems[0]!.acceptable_paraphrases.includes('对话里真实说出的同义诉求B'));
+    assert.ok(bItems[0]!.acceptable_paraphrases.length >= 2 && bItems[0]!.acceptable_paraphrases.length <= 3);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
 });
