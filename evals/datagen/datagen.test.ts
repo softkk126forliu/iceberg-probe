@@ -368,13 +368,13 @@ test('runDatagen skips a slot after 2 transient errors and still writes earlier 
   try {
     cpSync(ANNOTATIONS, dir, { recursive: true });
     const mock = createMockClient();
-    let personaCalls = 0;
+    let annotateBCalls = 0;
     const flakyClient: ModelClient = {
       async chat(call) {
-        if (call.node === 'persona') {
-          personaCalls += 1;
-          // Slot 1 succeeds; Slot 2 fails both attempts (calls 2 and 3)
-          if (personaCalls === 2 || personaCalls === 3) {
+        if (call.node === 'annotate_b') {
+          annotateBCalls += 1;
+          // Slot 1 uses 2 blind annotators (calls 1..2) and succeeds; Slot 2 fails on every attempt.
+          if (annotateBCalls >= 3) {
             return 'not valid json at all';
           }
         }
