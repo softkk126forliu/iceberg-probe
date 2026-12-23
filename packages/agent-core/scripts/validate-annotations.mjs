@@ -388,8 +388,8 @@ function validateB(items, file = 'b-core-b.json') {
     const turnTexts = [];
     if (!Array.isArray(dialogue)) {
       error(file, id, '缺少 dialogue');
-    } else if (dialogue.length < 4 || dialogue.length > 8) {
-      error(file, id, `dialogue 必须是 4–8 轮，当前 ${dialogue.length} 轮`);
+    } else if (dialogue.length < 4 || dialogue.length > 24) {
+      error(file, id, `dialogue 必须是 4–24 轮，当前 ${dialogue.length} 轮`);
     } else {
       dialogue.forEach((t, i) => {
         if (!isEnum(t?.role, ROLES)) error(file, id, `dialogue[${i}].role 必须是 ${ROLES.join(' / ')}`);

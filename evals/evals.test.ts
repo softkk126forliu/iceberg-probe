@@ -1009,3 +1009,93 @@ test('K-6 Requirement 2: real mode refuses silent degradation when all Track 2 c
   assert.equal(EXIT_CODES.MODEL_UNAVAILABLE, 6);
 });
 
+test('Issue #13 review #3/#4: B-set enforces judge family isolation vs kernel/provenance and labels open_loop_replay', async () => {
+  const kernelP = new MockLLMProvider([], { strict: false });
+  const judgeP = new MockLLMProvider([], { strict: false });
+
+  // Same vendor family as kernel (deepseek vs deepseek) must be rejected
+  const sameKernelFamily = verifyJudgeIndependence({
+    judgeMode: 'llm',
+    judgeModel: 'deepseek/deepseek-r1',
+    evaluatedFastModel: 'deepseek/deepseek-v4.1-flash-1214',
+    evaluatedDeepModel: 'anthropic/claude-haiku-4.5',
+    judgeProvider: judgeP,
+    kernelProvider: kernelP,
+  });
+  assert.equal(sameKernelFamily.independent_from_kernel, false);
+  assert.equal(sameKernelFamily.judge_family_distinct_from_kernel, false);
+  assert.match(sameKernelFamily.failure_reason ?? '', /family/i);
+
+  // Same vendor family as synthetic dataset provenance (qwen judge vs qwen roleplay) must be rejected
+  const synthBItem: CoreBAnnotation = {
+    id: 'B-099',
+    source: 'datagen:test',
+    mode: 'solo',
+    dialogue: [
+      { role: 'agent', text: '想聊什么？' },
+      { role: 'user', text: '分工一直没说清。' },
+      { role: 'agent', text: '这让你最担心什么？' },
+      { role: 'user', text: '怕被说不负责。' },
+    ],
+    ground_truth: { core_B: ['希望努力被看见'] },
+    core_B_evidence: ['怕被说不负责'],
+    acceptable_paraphrases: ['希望贡献不被忽视', '希望付出得到认可'],
+    unacceptable_B: ['想把分工表做好'],
+    convergence_type: 'converged',
+    should_converge: true,
+    annotator_note: 'test',
+    split: 'dev',
+    provenance: {
+      kind: 'agent_synthetic_reviewed',
+      pipeline_version: 'datagen-0.1.0',
+      models: {
+        persona: 'amazon/nova-pro-v1',
+        roleplay: 'qwen/qwen-plus',
+        interviewer: 'qwen/qwen-plus',
+        critic: 'mistralai/pixtral-large-2502',
+        annotators: ['meta-llama/llama-3.3-70b-instruct', 'cohere/command-a'],
+      },
+      prompt_versions: { persona: 'p1', interviewer: 'i2' },
+      seed: 1,
+      reviewed_by: 'owner',
+      reviewed_at: '2026-12-24',
+    },
+  };
+
+  const qwenOverlap = verifyJudgeIndependence({
+    judgeMode: 'llm',
+    judgeModel: 'qwen/qwen3-235b-a22b-2507',
+    evaluatedFastModel: 'deepseek/deepseek-v4.1-flash-1214',
+    evaluatedDeepModel: 'anthropic/claude-haiku-4.5',
+    judgeProvider: judgeP,
+    kernelProvider: kernelP,
+    datasetItems: [synthBItem],
+  });
+  assert.equal(qwenOverlap.independent_from_kernel, false);
+  assert.equal(qwenOverlap.judge_family_distinct_from_provenance, false);
+  assert.ok(qwenOverlap.provenance_family_conflicts.length > 0);
+  assert.match(qwenOverlap.failure_reason ?? '', /B-099/);
+
+  // Non-overlapping family (z-ai) passes and B-set report explicitly marks open_loop_replay
+  const zaiOk = verifyJudgeIndependence({
+    judgeMode: 'llm',
+    judgeModel: 'z-ai/glm-5.4',
+    evaluatedFastModel: 'deepseek/deepseek-v4.1-flash-1214',
+    evaluatedDeepModel: 'anthropic/claude-haiku-4.5',
+    judgeProvider: judgeP,
+    kernelProvider: kernelP,
+    datasetItems: [synthBItem],
+  });
+  assert.equal(zaiOk.independent_from_kernel, true);
+  assert.equal(zaiOk.judge_family_distinct_from_kernel, true);
+  assert.equal(zaiOk.judge_family_distinct_from_provenance, true);
+
+  const mockReport = await executeEvalRun(parseCliArgs(['--mode', 'mock', '--suite', 'b']));
+  assert.equal(mockReport.suites.B?.replay_mode, 'open_loop_replay');
+  assert.ok(mockReport.suites.B?.notes.some((n) => n.includes('open_loop_replay')));
+  const rendered = renderHumanReport(mockReport);
+  assert.match(rendered, /Replay: open_loop_replay/);
+  assert.match(rendered, /\[Primary\] Offline core_B Hit Rate/);
+  assert.match(rendered, /\[Secondary\/Ref — open-loop drift\]/);
+});
+

@@ -17,7 +17,7 @@ import { compareCrisis } from './nodes/compare.js';
 import { detectLeak } from './nodes/critic.js';
 import { simulateDialogue } from './nodes/simulate.js';
 import { validatePersonaCard } from './nodes/validate.js';
-import { resolveModels, runDatagen, verifyModelsAvailable } from './run-datagen.js';
+import { renderSummary, resolveModels, runDatagen, verifyModelsAvailable } from './run-datagen.js';
 import { parseSeeds, planSlots, loadExistingItems, loadSeeds } from './quota.js';
 import { recordDecision } from './review.js';
 import { assertHumanRealMajority, promote } from './promote.js';
@@ -424,34 +424,37 @@ test('simulateDialogue replaces leaked opening meta-instructions with a clean op
   assert.doesNotMatch(dialogue[0]!.text, /会话开始|开场第一句|我听到你说/);
 });
 
-test('runDatagen prefers dialogue-grounded blind annotator core_B over unspoken persona preset', async () => {
-  const dir = mkdtempSync(join(tmpdir(), 'dg-grounded-gt-'));
+test('runDatagen preserves Latent-First persona latent_core_B and computes dive_reach_rate', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'dg-latent-first-'));
   try {
     copyIsolatedAnnotations(dir);
     const mock = createMockClient();
-    let annIdx = 0;
     const client: ModelClient = {
       async chat(call) {
         if (call.node === 'annotate_b') {
-          annIdx += 1;
           const base = JSON.parse(await mock.chat(call)) as Record<string, unknown>;
-          base.core_B = [annIdx === 1 ? '对话里真实说出的诉求A' : '对话里真实说出的同义诉求B'];
+          base.core_B = ['盲标事后推断的表层诉求（不应覆盖 latent_core_B）'];
           return JSON.stringify(base);
         }
         return mock.chat(call);
       },
     };
-    await runDatagen(
+    const summary = await runDatagen(
       { set: 'B', slots: 1, seed: 7, mode: 'mock', maxCostUsd: 1, out: dir, dryRun: false },
       { client, log: () => {} },
     );
     const bItems = JSON.parse(readFileSync(join(dir, 'candidates/b-synthetic.json'), 'utf8')) as Array<{
+      id: string;
       ground_truth: { core_B: string[] };
-      acceptable_paraphrases: string[];
     }>;
-    assert.deepEqual(bItems[0]!.ground_truth.core_B, ['对话里真实说出的诉求A']);
-    assert.ok(bItems[0]!.acceptable_paraphrases.includes('对话里真实说出的同义诉求B'));
-    assert.ok(bItems[0]!.acceptable_paraphrases.length >= 2 && bItems[0]!.acceptable_paraphrases.length <= 3);
+    const review = JSON.parse(
+      readFileSync(join(dir, 'candidates/_review', `${bItems[0]!.id}.json`), 'utf8'),
+    ) as { persona_card: { latent_core_B: string[] } };
+
+    // Latent-First invariant: GT comes from persona_card.latent_core_B, never overwritten by w1
+    assert.deepEqual(bItems[0]!.ground_truth.core_B, review.persona_card.latent_core_B);
+    assert.ok(typeof summary.dive_reach_rate === 'number');
+    assert.match(renderSummary(summary, 'mock'), /下潜到达率（盲标还原率）/);
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
