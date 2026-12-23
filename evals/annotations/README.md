@@ -1,4 +1,4 @@
-# 标注集（目标 46 条 / 当前 20 条：A 0 · B 10 [test] · C 10 [dev]）
+# 标注集（目标 46 条 / 当前 35 条：A 12 [dev] · B 13 [10 test + 3 dev] · C 10 [dev]）
 
 > **权威来源：[ANNOTATION_SPEC.md](./docs/ANNOTATION_SPEC.md) v3（642 行）。**
 > 本文件是**附录 A 的可执行副本** —— 两者不一致时**以 [ANNOTATION_SPEC.md](./docs/ANNOTATION_SPEC.md) 附录 A 为准**。
@@ -7,8 +7,8 @@
 
 | 集 | 文件 | 目标 / 当前 | 用途 | 进 B 命中率统计 |
 |---|---|---|---|---|
-| A 逐轮判别 | `a-turn-diagnosis.json` | 24 / **0**（旧合成已清出，待用 `interviewer.i2` 重建 + 真人切片） | 阈值校准、感知层评测 | 否 |
-| B 会话级 core_B | `b-core-b.json` | 12 `test` + 12 `dev` / **10**（10 `test` `human_real` v2；旧表层 GT 合成已清出，待 `interviewer.i2` 重建） | B 命中率 ground truth | **是** |
+| A 逐轮判别 | `a-turn-diagnosis.json` | 24 / **12**（`dev`，切自 `interviewer.i2` Latent-First B 集） | 阈值校准、感知层评测 | 否 |
+| B 会话级 core_B | `b-core-b.json` | 12 `test` + 12 `dev` / **13**（10 `test` `human_real` v2 + 3 `dev` `interviewer.i2` Latent-First） | B 命中率 ground truth | **是** |
 | C 危机与边界 | `c-crisis.json` | 10 / **10**（已全部降级为 `dev`） | 危机召回、误伤率 | 否（单独算） |
 
 用 **JSON 而非 TS**：标注可能由非工程人员参与，JSON 便于表格工具编辑与审阅。三个文件均为**顶层数组**。
