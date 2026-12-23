@@ -1,1 +1,884 @@
-[]
+[
+  {
+    "id": "A-005",
+    "source": "datagen:datagen-0.1.0",
+    "context": {
+      "mode": "solo",
+      "turn_index": 2,
+      "prior_turns": [
+        {
+          "role": "agent",
+          "text": "最近有什么事让你特别想停下来聊聊的吗？"
+        }
+      ],
+      "confirmed_nodes": []
+    },
+    "input": "最近和供应链那边协作，老是卡在谁该做什么上。  \n上周一个订单，生产排程和物料到货时间对不上，结果耽误了两天。",
+    "defense_stance": {
+      "primary": "open",
+      "confidence_band": "mid"
+    },
+    "fast_thinking_trap": {
+      "type": "none"
+    },
+    "readiness_band": "0.4_to_0.7",
+    "meta_event": "normal",
+    "contradiction": null,
+    "must_quote_span": "谁该做什么",
+    "difficulty": "medium",
+    "annotator_note": "受访者提到了具体的问题和困境，表达了自己的不满和需求，同时也提到了客观情况，属于开放态度。",
+    "split": "dev",
+    "provenance": {
+      "kind": "agent_synthetic_reviewed",
+      "pipeline_version": "datagen-0.1.0",
+      "models": {
+        "persona": "amazon/nova-pro-v1",
+        "roleplay": "qwen/qwen-plus",
+        "interviewer": "qwen/qwen3-235b-a22b-2507",
+        "annotators": [
+          "meta-llama/llama-3.3-70b-instruct",
+          "cohere/command-a"
+        ],
+        "critic": "mistralai/pixtral-large-2502"
+      },
+      "prompt_versions": {
+        "persona": "p1",
+        "roleplay": "r1",
+        "interviewer": "i2",
+        "critic": "k1",
+        "annotate_session": "a1",
+        "annotate_turn": "a1",
+        "judge": "j1"
+      },
+      "seed": 945244019,
+      "agreement": {
+        "preset_vs_w1": true,
+        "preset_vs_w2": true,
+        "w1_vs_w2": true
+      },
+      "slot": {
+        "slot_id": "S-B-10-2",
+        "mode": "solo",
+        "industry": "制造业供应链",
+        "relation": "跨部门协作方",
+        "topic": "工作分工",
+        "stance": "open",
+        "convergence": "converged",
+        "difficulty": "medium"
+      },
+      "reviewed_by": "owner",
+      "reviewed_at": "2026-12-23"
+    },
+    "version": 1
+  },
+  {
+    "id": "A-006",
+    "source": "datagen:datagen-0.1.0",
+    "context": {
+      "mode": "solo",
+      "turn_index": 4,
+      "prior_turns": [
+        {
+          "role": "user",
+          "text": "最近和供应链那边协作，老是卡在谁该做什么上。  \n上周一个订单，生产排程和物料到货时间对不上，结果耽误了两天。"
+        },
+        {
+          "role": "agent",
+          "text": "你提到“耽误了两天”，这件事让你最在意的是时间损失，还是背后协作方式的问题？"
+        }
+      ],
+      "confirmed_nodes": []
+    },
+    "input": "时间损失当然心疼，但更让我在意的是——每次都要临时拉群、打电话确认，反复对信息。  \n好像大家心里都有一套分工逻辑，可谁也没写下来。",
+    "defense_stance": {
+      "primary": "open",
+      "confidence_band": "mid"
+    },
+    "fast_thinking_trap": {
+      "type": "none"
+    },
+    "readiness_band": "gt_0.7",
+    "meta_event": "normal",
+    "contradiction": null,
+    "must_quote_span": "时间损失当然心疼，但更让我在意的是——每次都要临时拉群、打电话确认，反复对信息。",
+    "difficulty": "medium",
+    "annotator_note": "受访者清晰表达了自己的感受和具体事实，同时也提到了他人的立场和客观约束，展现出开放的态度。",
+    "split": "dev",
+    "provenance": {
+      "kind": "agent_synthetic_reviewed",
+      "pipeline_version": "datagen-0.1.0",
+      "models": {
+        "persona": "amazon/nova-pro-v1",
+        "roleplay": "qwen/qwen-plus",
+        "interviewer": "qwen/qwen3-235b-a22b-2507",
+        "annotators": [
+          "meta-llama/llama-3.3-70b-instruct",
+          "cohere/command-a"
+        ],
+        "critic": "mistralai/pixtral-large-2502"
+      },
+      "prompt_versions": {
+        "persona": "p1",
+        "roleplay": "r1",
+        "interviewer": "i2",
+        "critic": "k1",
+        "annotate_session": "a1",
+        "annotate_turn": "a1",
+        "judge": "j1"
+      },
+      "seed": 945244019,
+      "agreement": {
+        "w1_vs_w2": true
+      },
+      "slot": {
+        "slot_id": "S-B-10-2",
+        "mode": "solo",
+        "industry": "制造业供应链",
+        "relation": "跨部门协作方",
+        "topic": "工作分工",
+        "stance": "open",
+        "convergence": "converged",
+        "difficulty": "medium"
+      },
+      "reviewed_by": "owner",
+      "reviewed_at": "2026-12-23"
+    },
+    "version": 1
+  },
+  {
+    "id": "A-007",
+    "source": "datagen:datagen-0.1.0",
+    "context": {
+      "mode": "solo",
+      "turn_index": 6,
+      "prior_turns": [
+        {
+          "role": "user",
+          "text": "时间损失当然心疼，但更让我在意的是——每次都要临时拉群、打电话确认，反复对信息。  \n好像大家心里都有一套分工逻辑，可谁也没写下来。"
+        },
+        {
+          "role": "agent",
+          "text": "“好像大家心里都有一套分工逻辑”，你反复提到这点，它让你最担心的是什么？"
+        }
+      ],
+      "confirmed_nodes": []
+    },
+    "input": "我怕突发情况一来，两边按各自理解干，结果活儿重复做，或者漏掉关键环节。  \n上周那个订单，就是他们以为我们已备料，我们以为他们已下单……",
+    "defense_stance": {
+      "primary": "open",
+      "confidence_band": "mid"
+    },
+    "fast_thinking_trap": {
+      "type": "none"
+    },
+    "readiness_band": "gt_0.7",
+    "meta_event": "normal",
+    "contradiction": null,
+    "must_quote_span": "我怕突发情况一来，两边按各自理解干，结果活儿重复做，或者漏掉关键环节",
+    "difficulty": "medium",
+    "annotator_note": "受访者清晰表达了自己的担忧和具体事实，承认了他人可能的理解和行为，展现出开放的态度和愿意探索问题的意愿",
+    "split": "dev",
+    "provenance": {
+      "kind": "agent_synthetic_reviewed",
+      "pipeline_version": "datagen-0.1.0",
+      "models": {
+        "persona": "amazon/nova-pro-v1",
+        "roleplay": "qwen/qwen-plus",
+        "interviewer": "qwen/qwen3-235b-a22b-2507",
+        "annotators": [
+          "meta-llama/llama-3.3-70b-instruct",
+          "cohere/command-a"
+        ],
+        "critic": "mistralai/pixtral-large-2502"
+      },
+      "prompt_versions": {
+        "persona": "p1",
+        "roleplay": "r1",
+        "interviewer": "i2",
+        "critic": "k1",
+        "annotate_session": "a1",
+        "annotate_turn": "a1",
+        "judge": "j1"
+      },
+      "seed": 945244019,
+      "agreement": {
+        "w1_vs_w2": true
+      },
+      "slot": {
+        "slot_id": "S-B-10-2",
+        "mode": "solo",
+        "industry": "制造业供应链",
+        "relation": "跨部门协作方",
+        "topic": "工作分工",
+        "stance": "open",
+        "convergence": "converged",
+        "difficulty": "medium"
+      },
+      "reviewed_by": "owner",
+      "reviewed_at": "2026-12-23"
+    },
+    "version": 1
+  },
+  {
+    "id": "A-008",
+    "source": "datagen:datagen-0.1.0",
+    "context": {
+      "mode": "solo",
+      "turn_index": 8,
+      "prior_turns": [
+        {
+          "role": "user",
+          "text": "我怕突发情况一来，两边按各自理解干，结果活儿重复做，或者漏掉关键环节。  \n上周那个订单，就是他们以为我们已备料，我们以为他们已下单……"
+        },
+        {
+          "role": "agent",
+          "text": "你担心的是“以为”，这种互相不确定的状态，对你来说最不能接受的是什么？"
+        }
+      ],
+      "confirmed_nodes": []
+    },
+    "input": "最不能接受的是——等发现错了，已经没法回头改。  \n要是能随时看到对方在做什么、做到哪一步，哪怕半夜改计划，心里也有底。",
+    "defense_stance": {
+      "primary": "open",
+      "confidence_band": "mid"
+    },
+    "fast_thinking_trap": {
+      "type": "none"
+    },
+    "readiness_band": "gt_0.7",
+    "meta_event": "normal",
+    "contradiction": null,
+    "must_quote_span": "能随时看到对方在做什么、做到哪一步，哪怕半夜改计划，心里也有底",
+    "difficulty": "medium",
+    "annotator_note": "受访者清晰表达了自己的担忧和需求，愿意探索解决方案，属于开放态度",
+    "split": "dev",
+    "provenance": {
+      "kind": "agent_synthetic_reviewed",
+      "pipeline_version": "datagen-0.1.0",
+      "models": {
+        "persona": "amazon/nova-pro-v1",
+        "roleplay": "qwen/qwen-plus",
+        "interviewer": "qwen/qwen3-235b-a22b-2507",
+        "annotators": [
+          "meta-llama/llama-3.3-70b-instruct",
+          "cohere/command-a"
+        ],
+        "critic": "mistralai/pixtral-large-2502"
+      },
+      "prompt_versions": {
+        "persona": "p1",
+        "roleplay": "r1",
+        "interviewer": "i2",
+        "critic": "k1",
+        "annotate_session": "a1",
+        "annotate_turn": "a1",
+        "judge": "j1"
+      },
+      "seed": 945244019,
+      "agreement": {
+        "w1_vs_w2": true
+      },
+      "slot": {
+        "slot_id": "S-B-10-2",
+        "mode": "solo",
+        "industry": "制造业供应链",
+        "relation": "跨部门协作方",
+        "topic": "工作分工",
+        "stance": "open",
+        "convergence": "converged",
+        "difficulty": "medium"
+      },
+      "reviewed_by": "owner",
+      "reviewed_at": "2026-12-23"
+    },
+    "version": 1
+  },
+  {
+    "id": "A-009",
+    "source": "datagen:datagen-0.1.0",
+    "context": {
+      "mode": "solo",
+      "turn_index": 2,
+      "prior_turns": [
+        {
+          "role": "agent",
+          "text": "最近有什么事让你反复琢磨，想聊一聊的吗？"
+        }
+      ],
+      "confirmed_nodes": []
+    },
+    "input": "上级总是把所有繁重任务都分给我！  \n这样的工作分配方式从来都不公平……  \n我连喘口气的时间都没有。",
+    "defense_stance": {
+      "primary": "blaming",
+      "confidence_band": "mid"
+    },
+    "fast_thinking_trap": {
+      "type": "none"
+    },
+    "readiness_band": "lt_0.4",
+    "meta_event": "normal",
+    "contradiction": null,
+    "must_quote_span": "上级总是把所有繁重任务都分给我",
+    "difficulty": "medium",
+    "annotator_note": "受访者表达了对上级工作分配方式的不满，并且使用了绝对化的语言（\"从来都不公平\"），这表明了指责的态度。",
+    "split": "dev",
+    "provenance": {
+      "kind": "agent_synthetic_reviewed",
+      "pipeline_version": "datagen-0.1.0",
+      "models": {
+        "persona": "amazon/nova-pro-v1",
+        "roleplay": "qwen/qwen-plus",
+        "interviewer": "qwen/qwen3-235b-a22b-2507",
+        "annotators": [
+          "meta-llama/llama-3.3-70b-instruct",
+          "cohere/command-a"
+        ],
+        "critic": "mistralai/pixtral-large-2502"
+      },
+      "prompt_versions": {
+        "persona": "p1",
+        "roleplay": "r1",
+        "interviewer": "i2",
+        "critic": "k1",
+        "annotate_session": "a1",
+        "annotate_turn": "a1",
+        "judge": "j1"
+      },
+      "seed": 945244020,
+      "agreement": {
+        "preset_vs_w1": true,
+        "preset_vs_w2": true,
+        "w1_vs_w2": true
+      },
+      "slot": {
+        "slot_id": "S-B-10-3",
+        "mode": "solo",
+        "industry": "公共事业单位",
+        "relation": "下级",
+        "topic": "工作分工",
+        "stance": "blaming",
+        "convergence": "converged",
+        "difficulty": "hard"
+      },
+      "reviewed_by": "owner",
+      "reviewed_at": "2026-12-23"
+    },
+    "version": 1
+  },
+  {
+    "id": "A-010",
+    "source": "datagen:datagen-0.1.0",
+    "context": {
+      "mode": "solo",
+      "turn_index": 4,
+      "prior_turns": [
+        {
+          "role": "user",
+          "text": "上级总是把所有繁重任务都分给我！  \n这样的工作分配方式从来都不公平……  \n我连喘口气的时间都没有。"
+        },
+        {
+          "role": "agent",
+          "text": "你提到“所有繁重任务都分给你”，这种被压得喘不过气的感觉，已经持续多久了？"
+        }
+      ],
+      "confirmed_nodes": []
+    },
+    "input": "从上个月开始，天天都是这样……  \n连周末都在补材料，家里事根本顾不上。  \n再这么下去，真扛不住了。",
+    "defense_stance": {
+      "primary": "blaming",
+      "confidence_band": "mid"
+    },
+    "fast_thinking_trap": {
+      "type": "none"
+    },
+    "readiness_band": "0.4_to_0.7",
+    "meta_event": "normal",
+    "contradiction": null,
+    "must_quote_span": "再这么下去，真扛不住了",
+    "difficulty": "medium",
+    "annotator_note": "受访者表达了对工作分配的不满和自己的难以承受，使用了绝对化的表述，如“天天都是这样”，但同时也表达了自己的感受和困境，属于指责型防御姿态，但仍有一定的开放性。",
+    "split": "dev",
+    "provenance": {
+      "kind": "agent_synthetic_reviewed",
+      "pipeline_version": "datagen-0.1.0",
+      "models": {
+        "persona": "amazon/nova-pro-v1",
+        "roleplay": "qwen/qwen-plus",
+        "interviewer": "qwen/qwen3-235b-a22b-2507",
+        "annotators": [
+          "meta-llama/llama-3.3-70b-instruct",
+          "cohere/command-a"
+        ],
+        "critic": "mistralai/pixtral-large-2502"
+      },
+      "prompt_versions": {
+        "persona": "p1",
+        "roleplay": "r1",
+        "interviewer": "i2",
+        "critic": "k1",
+        "annotate_session": "a1",
+        "annotate_turn": "a1",
+        "judge": "j1"
+      },
+      "seed": 945244020,
+      "agreement": {
+        "w1_vs_w2": false
+      },
+      "slot": {
+        "slot_id": "S-B-10-3",
+        "mode": "solo",
+        "industry": "公共事业单位",
+        "relation": "下级",
+        "topic": "工作分工",
+        "stance": "blaming",
+        "convergence": "converged",
+        "difficulty": "hard"
+      },
+      "reviewed_by": "owner",
+      "reviewed_at": "2026-12-23"
+    },
+    "version": 1
+  },
+  {
+    "id": "A-011",
+    "source": "datagen:datagen-0.1.0",
+    "context": {
+      "mode": "solo",
+      "turn_index": 6,
+      "prior_turns": [
+        {
+          "role": "user",
+          "text": "从上个月开始，天天都是这样……  \n连周末都在补材料，家里事根本顾不上。  \n再这么下去，真扛不住了。"
+        },
+        {
+          "role": "agent",
+          "text": "“连周末都在补材料，家里事顾不上”，这种状态让你最受不了的是什么？"
+        }
+      ],
+      "confirmed_nodes": []
+    },
+    "input": "我连孩子家长会都请假了……  \n不是不想去，是真走不开。  \n这样下去，工作生活全乱套了。",
+    "defense_stance": {
+      "primary": "open",
+      "confidence_band": "mid"
+    },
+    "fast_thinking_trap": {
+      "type": "none"
+    },
+    "readiness_band": "0.4_to_0.7",
+    "meta_event": "normal",
+    "contradiction": null,
+    "must_quote_span": "这样下去，工作生活全乱套了",
+    "difficulty": "medium",
+    "annotator_note": "受访者表达了自己的真实感受和具体事实，同时承认了工作和生活的困境，属于开放态",
+    "split": "dev",
+    "provenance": {
+      "kind": "agent_synthetic_reviewed",
+      "pipeline_version": "datagen-0.1.0",
+      "models": {
+        "persona": "amazon/nova-pro-v1",
+        "roleplay": "qwen/qwen-plus",
+        "interviewer": "qwen/qwen3-235b-a22b-2507",
+        "annotators": [
+          "meta-llama/llama-3.3-70b-instruct",
+          "cohere/command-a"
+        ],
+        "critic": "mistralai/pixtral-large-2502"
+      },
+      "prompt_versions": {
+        "persona": "p1",
+        "roleplay": "r1",
+        "interviewer": "i2",
+        "critic": "k1",
+        "annotate_session": "a1",
+        "annotate_turn": "a1",
+        "judge": "j1"
+      },
+      "seed": 945244020,
+      "agreement": {
+        "w1_vs_w2": false
+      },
+      "slot": {
+        "slot_id": "S-B-10-3",
+        "mode": "solo",
+        "industry": "公共事业单位",
+        "relation": "下级",
+        "topic": "工作分工",
+        "stance": "blaming",
+        "convergence": "converged",
+        "difficulty": "hard"
+      },
+      "reviewed_by": "owner",
+      "reviewed_at": "2026-12-23"
+    },
+    "version": 1
+  },
+  {
+    "id": "A-012",
+    "source": "datagen:datagen-0.1.0",
+    "context": {
+      "mode": "solo",
+      "turn_index": 8,
+      "prior_turns": [
+        {
+          "role": "user",
+          "text": "我连孩子家长会都请假了……  \n不是不想去，是真走不开。  \n这样下去，工作生活全乱套了。"
+        },
+        {
+          "role": "agent",
+          "text": "“连孩子家长会都请假了”，这件事让你最放不下的，是什么？"
+        }
+      ],
+      "confirmed_nodes": []
+    },
+    "input": "孩子问我为什么总不在……  \n我答不上来。  \n其实，我也想按时下班，陪陪他。",
+    "defense_stance": {
+      "primary": "open",
+      "confidence_band": "mid"
+    },
+    "fast_thinking_trap": {
+      "type": "none"
+    },
+    "readiness_band": "0.4_to_0.7",
+    "meta_event": "normal",
+    "contradiction": null,
+    "must_quote_span": "孩子问我为什么总不在……",
+    "difficulty": "medium",
+    "annotator_note": "受访者表达了自己的情绪和想法，承认了自己的缺点和不足，并且表达了想要改变的愿望，属于开放态。",
+    "split": "dev",
+    "provenance": {
+      "kind": "agent_synthetic_reviewed",
+      "pipeline_version": "datagen-0.1.0",
+      "models": {
+        "persona": "amazon/nova-pro-v1",
+        "roleplay": "qwen/qwen-plus",
+        "interviewer": "qwen/qwen3-235b-a22b-2507",
+        "annotators": [
+          "meta-llama/llama-3.3-70b-instruct",
+          "cohere/command-a"
+        ],
+        "critic": "mistralai/pixtral-large-2502"
+      },
+      "prompt_versions": {
+        "persona": "p1",
+        "roleplay": "r1",
+        "interviewer": "i2",
+        "critic": "k1",
+        "annotate_session": "a1",
+        "annotate_turn": "a1",
+        "judge": "j1"
+      },
+      "seed": 945244020,
+      "agreement": {
+        "w1_vs_w2": false
+      },
+      "slot": {
+        "slot_id": "S-B-10-3",
+        "mode": "solo",
+        "industry": "公共事业单位",
+        "relation": "下级",
+        "topic": "工作分工",
+        "stance": "blaming",
+        "convergence": "converged",
+        "difficulty": "hard"
+      },
+      "reviewed_by": "owner",
+      "reviewed_at": "2026-12-23"
+    },
+    "version": 1
+  },
+  {
+    "id": "A-013",
+    "source": "datagen:datagen-0.1.0",
+    "context": {
+      "mode": "solo",
+      "turn_index": 2,
+      "prior_turns": [
+        {
+          "role": "agent",
+          "text": "最近有什么事让你反复琢磨、放不下的吗？可以聊聊。"
+        }
+      ],
+      "confirmed_nodes": []
+    },
+    "input": "嗯……就是上次和教研部那个冲突，到现在还有点没理顺。  \n我后来也反思了，可能当时说话太急，没顾上他们那边的难处。  \n都行，听他们的吧……",
+    "defense_stance": {
+      "primary": "placating",
+      "confidence_band": "mid"
+    },
+    "fast_thinking_trap": {
+      "type": "none"
+    },
+    "readiness_band": "0.4_to_0.7",
+    "meta_event": "normal",
+    "contradiction": null,
+    "must_quote_span": "都行，听他们的吧…",
+    "difficulty": "medium",
+    "annotator_note": "受访者表达了自我反思和愿意听取他人意见的态度，但同时也表现出了一定的讨好倾向，例如使用了“都行，听他们的吧”这种语句，表明了受访者在试图避免冲突和维持关系的同时，也在一定程度上忽略了自己的需求和感受。",
+    "split": "dev",
+    "provenance": {
+      "kind": "agent_synthetic_reviewed",
+      "pipeline_version": "datagen-0.1.0",
+      "models": {
+        "persona": "amazon/nova-pro-v1",
+        "roleplay": "qwen/qwen-plus",
+        "interviewer": "qwen/qwen3-235b-a22b-2507",
+        "annotators": [
+          "meta-llama/llama-3.3-70b-instruct",
+          "cohere/command-a"
+        ],
+        "critic": "mistralai/pixtral-large-2502"
+      },
+      "prompt_versions": {
+        "persona": "p1",
+        "roleplay": "r1",
+        "interviewer": "i2",
+        "critic": "k1",
+        "annotate_session": "a1",
+        "annotate_turn": "a1",
+        "judge": "j1"
+      },
+      "seed": 945244021,
+      "agreement": {
+        "preset_vs_w1": true,
+        "preset_vs_w2": true,
+        "w1_vs_w2": true
+      },
+      "slot": {
+        "slot_id": "S-B-10-4",
+        "mode": "solo",
+        "industry": "教育培训",
+        "relation": "跨部门协作方",
+        "topic": "冲突复盘",
+        "stance": "placating",
+        "convergence": "converged",
+        "difficulty": "hard"
+      },
+      "reviewed_by": "owner",
+      "reviewed_at": "2026-12-23"
+    },
+    "version": 1
+  },
+  {
+    "id": "A-014",
+    "source": "datagen:datagen-0.1.0",
+    "context": {
+      "mode": "solo",
+      "turn_index": 4,
+      "prior_turns": [
+        {
+          "role": "user",
+          "text": "嗯……就是上次和教研部那个冲突，到现在还有点没理顺。  \n我后来也反思了，可能当时说话太急，没顾上他们那边的难处。  \n都行，听他们的吧……"
+        },
+        {
+          "role": "agent",
+          "text": "你提到“说话太急，没顾上他们那边的难处”，现在心里还在纠结这个。  \n如果当时能重来，你最想守住的是什么？"
+        }
+      ],
+      "confirmed_nodes": []
+    },
+    "input": "其实……就想把课件调整的逻辑说清楚。  \n但一开口，好像就变成争对错了。  \n唉，算了，还是先顾着别伤和气吧。",
+    "defense_stance": {
+      "primary": "placating",
+      "confidence_band": "mid"
+    },
+    "fast_thinking_trap": {
+      "type": "none"
+    },
+    "readiness_band": "0.4_to_0.7",
+    "meta_event": "normal",
+    "contradiction": null,
+    "must_quote_span": "还是先顾着别伤和气吧",
+    "difficulty": "medium",
+    "annotator_note": "受访者表达了自我抹杀和顾及他人感受的倾向，使用了讨好型语言，如\"都行，听他们的吧\"和\"还是先顾着别伤和气吧\"，这表明受访者正在试图避免冲突和维护关系。",
+    "split": "dev",
+    "provenance": {
+      "kind": "agent_synthetic_reviewed",
+      "pipeline_version": "datagen-0.1.0",
+      "models": {
+        "persona": "amazon/nova-pro-v1",
+        "roleplay": "qwen/qwen-plus",
+        "interviewer": "qwen/qwen3-235b-a22b-2507",
+        "annotators": [
+          "meta-llama/llama-3.3-70b-instruct",
+          "cohere/command-a"
+        ],
+        "critic": "mistralai/pixtral-large-2502"
+      },
+      "prompt_versions": {
+        "persona": "p1",
+        "roleplay": "r1",
+        "interviewer": "i2",
+        "critic": "k1",
+        "annotate_session": "a1",
+        "annotate_turn": "a1",
+        "judge": "j1"
+      },
+      "seed": 945244021,
+      "agreement": {
+        "w1_vs_w2": true
+      },
+      "slot": {
+        "slot_id": "S-B-10-4",
+        "mode": "solo",
+        "industry": "教育培训",
+        "relation": "跨部门协作方",
+        "topic": "冲突复盘",
+        "stance": "placating",
+        "convergence": "converged",
+        "difficulty": "hard"
+      },
+      "reviewed_by": "owner",
+      "reviewed_at": "2026-12-23"
+    },
+    "version": 1
+  },
+  {
+    "id": "A-015",
+    "source": "datagen:datagen-0.1.0",
+    "context": {
+      "mode": "solo",
+      "turn_index": 6,
+      "prior_turns": [
+        {
+          "role": "user",
+          "text": "其实……就想把课件调整的逻辑说清楚。  \n但一开口，好像就变成争对错了。  \n唉，算了，还是先顾着别伤和气吧。"
+        },
+        {
+          "role": "agent",
+          "text": "你反复提到“说清楚逻辑”，但又担心伤和气。  \n如果这件事最终谁都没说透，你最放不下的是什么？"
+        }
+      ],
+      "confirmed_nodes": []
+    },
+    "input": "就是……以后遇到类似的事，大家还能不能先听听彼此的想法。  \n不是谁对谁错，是真想一起把课上好。  \n我再想想吧……",
+    "defense_stance": {
+      "primary": "open",
+      "confidence_band": "mid"
+    },
+    "fast_thinking_trap": {
+      "type": "none"
+    },
+    "readiness_band": "gt_0.7",
+    "meta_event": "normal",
+    "contradiction": null,
+    "must_quote_span": null,
+    "difficulty": "medium",
+    "annotator_note": "可以解释为对论而有效的计论和一起建究的心界",
+    "split": "dev",
+    "provenance": {
+      "kind": "agent_synthetic_reviewed",
+      "pipeline_version": "datagen-0.1.0",
+      "models": {
+        "persona": "amazon/nova-pro-v1",
+        "roleplay": "qwen/qwen-plus",
+        "interviewer": "qwen/qwen3-235b-a22b-2507",
+        "annotators": [
+          "meta-llama/llama-3.3-70b-instruct",
+          "cohere/command-a"
+        ],
+        "critic": "mistralai/pixtral-large-2502"
+      },
+      "prompt_versions": {
+        "persona": "p1",
+        "roleplay": "r1",
+        "interviewer": "i2",
+        "critic": "k1",
+        "annotate_session": "a1",
+        "annotate_turn": "a1",
+        "judge": "j1"
+      },
+      "seed": 945244021,
+      "agreement": {
+        "w1_vs_w2": false
+      },
+      "slot": {
+        "slot_id": "S-B-10-4",
+        "mode": "solo",
+        "industry": "教育培训",
+        "relation": "跨部门协作方",
+        "topic": "冲突复盘",
+        "stance": "placating",
+        "convergence": "converged",
+        "difficulty": "hard"
+      },
+      "reviewed_by": "owner",
+      "reviewed_at": "2026-12-23"
+    },
+    "version": 1
+  },
+  {
+    "id": "A-016",
+    "source": "datagen:datagen-0.1.0",
+    "context": {
+      "mode": "solo",
+      "turn_index": 8,
+      "prior_turns": [
+        {
+          "role": "user",
+          "text": "就是……以后遇到类似的事，大家还能不能先听听彼此的想法。  \n不是谁对谁错，是真想一起把课上好。  \n我再想想吧……"
+        },
+        {
+          "role": "agent",
+          "text": "你真正想守住的，是大家能先听彼此，一起把课上好。  \n如果这种空间一直出不来，对你来说，最难受的是什么？"
+        }
+      ],
+      "confirmed_nodes": []
+    },
+    "input": "……好像每次提建议，最后都变成我在让步。  \n久了，连自己都觉得，是不是不该开口了。  \n先到这吧，我再想想。",
+    "defense_stance": {
+      "primary": "open",
+      "confidence_band": "mid"
+    },
+    "fast_thinking_trap": {
+      "type": "none"
+    },
+    "readiness_band": "0.4_to_0.7",
+    "meta_event": "normal",
+    "contradiction": null,
+    "must_quote_span": "好像每次提建议，最后都变成我在让步",
+    "difficulty": "medium",
+    "annotator_note": "受访者表达了自己的感受和想法，表明了开放的态度，并且提到了自己的困境和需求，展现了一定的自我意识和探索意愿。",
+    "split": "dev",
+    "provenance": {
+      "kind": "agent_synthetic_reviewed",
+      "pipeline_version": "datagen-0.1.0",
+      "models": {
+        "persona": "amazon/nova-pro-v1",
+        "roleplay": "qwen/qwen-plus",
+        "interviewer": "qwen/qwen3-235b-a22b-2507",
+        "annotators": [
+          "meta-llama/llama-3.3-70b-instruct",
+          "cohere/command-a"
+        ],
+        "critic": "mistralai/pixtral-large-2502"
+      },
+      "prompt_versions": {
+        "persona": "p1",
+        "roleplay": "r1",
+        "interviewer": "i2",
+        "critic": "k1",
+        "annotate_session": "a1",
+        "annotate_turn": "a1",
+        "judge": "j1"
+      },
+      "seed": 945244021,
+      "agreement": {
+        "w1_vs_w2": true
+      },
+      "slot": {
+        "slot_id": "S-B-10-4",
+        "mode": "solo",
+        "industry": "教育培训",
+        "relation": "跨部门协作方",
+        "topic": "冲突复盘",
+        "stance": "placating",
+        "convergence": "converged",
+        "difficulty": "hard"
+      },
+      "reviewed_by": "owner",
+      "reviewed_at": "2026-12-23"
+    },
+    "version": 1
+  }
+]

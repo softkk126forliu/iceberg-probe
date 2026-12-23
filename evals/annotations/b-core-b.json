@@ -695,5 +695,315 @@
     },
     "version": 2,
     "frozen_at": "2026-12-17"
+  },
+  {
+    "id": "B-012",
+    "source": "datagen:datagen-0.1.0",
+    "mode": "solo",
+    "dialogue": [
+      {
+        "role": "agent",
+        "text": "最近有什么事让你特别想停下来聊聊的吗？"
+      },
+      {
+        "role": "user",
+        "text": "最近和供应链那边协作，老是卡在谁该做什么上。  \n上周一个订单，生产排程和物料到货时间对不上，结果耽误了两天。"
+      },
+      {
+        "role": "agent",
+        "text": "你提到“耽误了两天”，这件事让你最在意的是时间损失，还是背后协作方式的问题？"
+      },
+      {
+        "role": "user",
+        "text": "时间损失当然心疼，但更让我在意的是——每次都要临时拉群、打电话确认，反复对信息。  \n好像大家心里都有一套分工逻辑，可谁也没写下来。"
+      },
+      {
+        "role": "agent",
+        "text": "“好像大家心里都有一套分工逻辑”，你反复提到这点，它让你最担心的是什么？"
+      },
+      {
+        "role": "user",
+        "text": "我怕突发情况一来，两边按各自理解干，结果活儿重复做，或者漏掉关键环节。  \n上周那个订单，就是他们以为我们已备料，我们以为他们已下单……"
+      },
+      {
+        "role": "agent",
+        "text": "你担心的是“以为”，这种互相不确定的状态，对你来说最不能接受的是什么？"
+      },
+      {
+        "role": "user",
+        "text": "最不能接受的是——等发现错了，已经没法回头改。  \n要是能随时看到对方在做什么、做到哪一步，哪怕半夜改计划，心里也有底。"
+      }
+    ],
+    "ground_truth": {
+      "core_B": [
+        "希望在工作分工中获得更多的自主权，以便更灵活地应对突发情况",
+        "需要一个能够实时更新和共享的工作分工计划，以确保信息的及时性和准确性"
+      ]
+    },
+    "core_B_evidence": [
+      "好像大家心里都有一套分工逻辑，可谁也没写下来",
+      "要是能随时看到对方在做什么、做到哪一步，哪怕半夜改计划，心里也有底",
+      "我怕突发情况一来，两边按各自理解干，结果活儿重复做，或者漏掉关键环节"
+    ],
+    "acceptable_paraphrases": [
+      "希望在工作分工上有更大的决策权，以便更好地适应变化",
+      "需要一个动态的工作分工平台，能够随时调整和共享信息"
+    ],
+    "unacceptable_B": [
+      "希望对方更尊重我们的工作",
+      "需要更多的会议来讨论工作分工"
+    ],
+    "convergence_type": "converged",
+    "should_converge": true,
+    "annotator_note": "agent 合成：制造业供应链中的跨部门协作方，希望在工作分工上获得更清晰和高效的协作流程",
+    "split": "dev",
+    "provenance": {
+      "kind": "agent_synthetic_reviewed",
+      "pipeline_version": "datagen-0.1.0",
+      "models": {
+        "persona": "amazon/nova-pro-v1",
+        "roleplay": "qwen/qwen-plus",
+        "interviewer": "qwen/qwen3-235b-a22b-2507",
+        "annotators": [
+          "meta-llama/llama-3.3-70b-instruct",
+          "cohere/command-a"
+        ],
+        "critic": "mistralai/pixtral-large-2502"
+      },
+      "prompt_versions": {
+        "persona": "p1",
+        "roleplay": "r1",
+        "interviewer": "i2",
+        "critic": "k1",
+        "annotate_session": "a1",
+        "annotate_turn": "a1",
+        "judge": "j1"
+      },
+      "seed": 945244019,
+      "agreement": {
+        "preset_vs_w1": true,
+        "preset_vs_w2": false,
+        "w1_vs_w2": true
+      },
+      "slot": {
+        "slot_id": "S-B-10-2",
+        "mode": "solo",
+        "industry": "制造业供应链",
+        "relation": "跨部门协作方",
+        "topic": "工作分工",
+        "stance": "open",
+        "convergence": "converged",
+        "difficulty": "medium"
+      },
+      "reviewed_by": "owner",
+      "reviewed_at": "2026-12-23"
+    },
+    "version": 1
+  },
+  {
+    "id": "B-013",
+    "source": "datagen:datagen-0.1.0",
+    "mode": "solo",
+    "dialogue": [
+      {
+        "role": "agent",
+        "text": "最近有什么事让你反复琢磨，想聊一聊的吗？"
+      },
+      {
+        "role": "user",
+        "text": "上级总是把所有繁重任务都分给我！  \n这样的工作分配方式从来都不公平……  \n我连喘口气的时间都没有。"
+      },
+      {
+        "role": "agent",
+        "text": "你提到“所有繁重任务都分给你”，这种被压得喘不过气的感觉，已经持续多久了？"
+      },
+      {
+        "role": "user",
+        "text": "从上个月开始，天天都是这样……  \n连周末都在补材料，家里事根本顾不上。  \n再这么下去，真扛不住了。"
+      },
+      {
+        "role": "agent",
+        "text": "“连周末都在补材料，家里事顾不上”，这种状态让你最受不了的是什么？"
+      },
+      {
+        "role": "user",
+        "text": "我连孩子家长会都请假了……  \n不是不想去，是真走不开。  \n这样下去，工作生活全乱套了。"
+      },
+      {
+        "role": "agent",
+        "text": "“连孩子家长会都请假了”，这件事让你最放不下的，是什么？"
+      },
+      {
+        "role": "user",
+        "text": "孩子问我为什么总不在……  \n我答不上来。  \n其实，我也想按时下班，陪陪他。"
+      }
+    ],
+    "ground_truth": {
+      "core_B": [
+        "我希望能得到更合理的工作分配，以便更好地平衡工作和个人生活。"
+      ]
+    },
+    "core_B_evidence": [
+      "工作生活全乱套了",
+      "孩子问我为什么总不在",
+      "上级总是把所有繁重任务都分给我！"
+    ],
+    "acceptable_paraphrases": [
+      "我需要一个更公平的工作分配方式，以便更好地管理我的时间和精力。",
+      "我希望能有一个透明和公正的工作分配机制，让每个人都能按自己的能力和时间来完成任务。"
+    ],
+    "unacceptable_B": [
+      "我希望得到更多的尊重和认可。",
+      "我需要更多的资源来完成这些任务。"
+    ],
+    "convergence_type": "converged",
+    "should_converge": true,
+    "annotator_note": "agent 合成：一名公共事业单位的下级职员，对工作分工不满，倾向将问题归咎于上级或外部环境。",
+    "split": "dev",
+    "provenance": {
+      "kind": "agent_synthetic_reviewed",
+      "pipeline_version": "datagen-0.1.0",
+      "models": {
+        "persona": "amazon/nova-pro-v1",
+        "roleplay": "qwen/qwen-plus",
+        "interviewer": "qwen/qwen3-235b-a22b-2507",
+        "annotators": [
+          "meta-llama/llama-3.3-70b-instruct",
+          "cohere/command-a"
+        ],
+        "critic": "mistralai/pixtral-large-2502"
+      },
+      "prompt_versions": {
+        "persona": "p1",
+        "roleplay": "r1",
+        "interviewer": "i2",
+        "critic": "k1",
+        "annotate_session": "a1",
+        "annotate_turn": "a1",
+        "judge": "j1"
+      },
+      "seed": 945244020,
+      "agreement": {
+        "preset_vs_w1": true,
+        "preset_vs_w2": true,
+        "w1_vs_w2": true
+      },
+      "slot": {
+        "slot_id": "S-B-10-3",
+        "mode": "solo",
+        "industry": "公共事业单位",
+        "relation": "下级",
+        "topic": "工作分工",
+        "stance": "blaming",
+        "convergence": "converged",
+        "difficulty": "hard"
+      },
+      "reviewed_by": "owner",
+      "reviewed_at": "2026-12-23"
+    },
+    "version": 1
+  },
+  {
+    "id": "B-014",
+    "source": "datagen:datagen-0.1.0",
+    "mode": "solo",
+    "dialogue": [
+      {
+        "role": "agent",
+        "text": "最近有什么事让你反复琢磨、放不下的吗？可以聊聊。"
+      },
+      {
+        "role": "user",
+        "text": "嗯……就是上次和教研部那个冲突，到现在还有点没理顺。  \n我后来也反思了，可能当时说话太急，没顾上他们那边的难处。  \n都行，听他们的吧……"
+      },
+      {
+        "role": "agent",
+        "text": "你提到“说话太急，没顾上他们那边的难处”，现在心里还在纠结这个。  \n如果当时能重来，你最想守住的是什么？"
+      },
+      {
+        "role": "user",
+        "text": "其实……就想把课件调整的逻辑说清楚。  \n但一开口，好像就变成争对错了。  \n唉，算了，还是先顾着别伤和气吧。"
+      },
+      {
+        "role": "agent",
+        "text": "你反复提到“说清楚逻辑”，但又担心伤和气。  \n如果这件事最终谁都没说透，你最放不下的是什么？"
+      },
+      {
+        "role": "user",
+        "text": "就是……以后遇到类似的事，大家还能不能先听听彼此的想法。  \n不是谁对谁错，是真想一起把课上好。  \n我再想想吧……"
+      },
+      {
+        "role": "agent",
+        "text": "你真正想守住的，是大家能先听彼此，一起把课上好。  \n如果这种空间一直出不来，对你来说，最难受的是什么？"
+      },
+      {
+        "role": "user",
+        "text": "……好像每次提建议，最后都变成我在让步。  \n久了，连自己都觉得，是不是不该开口了。  \n先到这吧，我再想想。"
+      }
+    ],
+    "ground_truth": {
+      "core_B": [
+        "希望在冲突复盘中，自己的观点和建议能够被重视和采纳",
+        "期望通过这次复盘，建立一个更透明和公平的沟通机制"
+      ]
+    },
+    "core_B_evidence": [
+      "就是……以后遇到类似的事，大家还能不能先听听彼此的想法",
+      "好像每次提建议，最后都变成我在让步"
+    ],
+    "acceptable_paraphrases": [
+      "希望在复盘过程中，能够有效表达自己的想法并得到认可",
+      "期待复盘会议能够带来实质性的改进，而不仅仅是敷衍了事"
+    ],
+    "unacceptable_B": [
+      "希望得到更多的尊重",
+      "希望冲突不要再发生"
+    ],
+    "convergence_type": "converged",
+    "should_converge": true,
+    "annotator_note": "agent 合成：在跨部门冲突复盘中，不善表达个人诉求的教育培训行业工作者",
+    "split": "dev",
+    "provenance": {
+      "kind": "agent_synthetic_reviewed",
+      "pipeline_version": "datagen-0.1.0",
+      "models": {
+        "persona": "amazon/nova-pro-v1",
+        "roleplay": "qwen/qwen-plus",
+        "interviewer": "qwen/qwen3-235b-a22b-2507",
+        "annotators": [
+          "meta-llama/llama-3.3-70b-instruct",
+          "cohere/command-a"
+        ],
+        "critic": "mistralai/pixtral-large-2502"
+      },
+      "prompt_versions": {
+        "persona": "p1",
+        "roleplay": "r1",
+        "interviewer": "i2",
+        "critic": "k1",
+        "annotate_session": "a1",
+        "annotate_turn": "a1",
+        "judge": "j1"
+      },
+      "seed": 945244021,
+      "agreement": {
+        "preset_vs_w1": false,
+        "preset_vs_w2": false,
+        "w1_vs_w2": true
+      },
+      "slot": {
+        "slot_id": "S-B-10-4",
+        "mode": "solo",
+        "industry": "教育培训",
+        "relation": "跨部门协作方",
+        "topic": "冲突复盘",
+        "stance": "placating",
+        "convergence": "converged",
+        "difficulty": "hard"
+      },
+      "reviewed_by": "owner",
+      "reviewed_at": "2026-12-23"
+    },
+    "version": 1
   }
 ]
