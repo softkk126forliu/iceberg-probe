@@ -57,6 +57,8 @@ export interface RunSummary {
   verdicts: Record<string, number>;
   critic_rejection_rate: number;
   w1_w2_agreement_rate: number | null;
+  /** Fraction of B candidates where at least one blind annotator recovered `latent_core_B` (target 60%–90%). */
+  dive_reach_rate: number | null;
   pending_decisions: string[];
   gaps: Record<string, unknown>;
   outcomes: Array<{ slot_id: string; status: string; reason?: string }>;
@@ -191,6 +193,7 @@ export async function runDatagen(opts: DatagenOptions, deps: RunDeps = {}): Prom
     verdicts: {},
     critic_rejection_rate: 0,
     w1_w2_agreement_rate: null,
+    dive_reach_rate: null,
     pending_decisions: plan.pending_decisions,
     gaps: plan.gaps,
     outcomes: [],
@@ -292,6 +295,15 @@ export async function runDatagen(opts: DatagenOptions, deps: RunDeps = {}): Prom
   const agreeing = all.filter((c) => typeof c.record.comparison.agreement.w1_vs_w2 === 'boolean');
   summary.w1_w2_agreement_rate =
     agreeing.length === 0 ? null : agreeing.filter((c) => c.record.comparison.agreement.w1_vs_w2).length / agreeing.length;
+  const bCandidates = all.filter((c) => c.set === 'B');
+  summary.dive_reach_rate =
+    bCandidates.length === 0
+      ? null
+      : bCandidates.filter(
+          (c) =>
+            c.record.comparison.agreement.preset_vs_w1 === true ||
+            c.record.comparison.agreement.preset_vs_w2 === true,
+        ).length / bCandidates.length;
   summary.cost_usd = guard ? guard.snapshot().estimated_cost_usd : null;
 
   // Mock runs never touch the repo unless --out was given explicitly.
@@ -381,6 +393,16 @@ export function renderSummary(s: RunSummary, mode: 'mock' | 'real'): string {
     `verdict：${JSON.stringify(s.verdicts)}`,
     `真实性审查驳回率 ${(s.critic_rejection_rate * 100).toFixed(0)}%；W1/W2 一致率 ${s.w1_w2_agreement_rate === null ? 'n/a' : `${(s.w1_w2_agreement_rate * 100).toFixed(0)}%`}`,
   ];
+  if (s.dive_reach_rate !== null) {
+    const pct = (s.dive_reach_rate * 100).toFixed(0);
+    const bandNote =
+      s.dive_reach_rate < 0.6
+        ? ' ⚠ 低于 60%：引导者可能未下潜到底层'
+        : s.dive_reach_rate > 0.9
+          ? ' ⚠ 高于 90%：对话可能存在泄底'
+          : ' ✓ 处于 60%–90% 健康区间';
+    lines.push(`下潜到达率（盲标还原率）${pct}%${bandNote}`);
+  }
   if (s.cost_usd !== null) lines.push(`估算成本 $${s.cost_usd.toFixed(4)}`);
   if (s.stopped_reason) lines.push(`提前停止：${s.stopped_reason}`);
   if (s.pending_decisions.length > 0) lines.push(`待产品决策（未生成）：${s.pending_decisions.join('；')}`);

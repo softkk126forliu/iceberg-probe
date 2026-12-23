@@ -33,6 +33,11 @@ import {
 } from '@iceberg/agent-core';
 import { BudgetExceededError } from './cost-guard.js';
 import {
+  assertJudgeDistinctFromDataset,
+  FamilyGuardError,
+  modelFamily,
+} from './datagen/family-guard.js';
+import {
   classifyCrisisTriggerOrigin,
   computeBinaryConfusion,
   computeClassificationMetrics,
@@ -850,11 +855,13 @@ export interface JudgeIndependenceParams {
   evaluatedDeepModel: string;
   judgeProvider?: LLMProvider;
   kernelProvider: LLMProvider;
+  /** Optional B-set items to cross-check judge family against `provenance.models`. */
+  datasetItems?: readonly CoreBAnnotation[];
 }
 
 /**
- * Pure anti-self-certification check (§6.4, §7.4) returning explicit verification evidence.
- * `independent_from_kernel` is always derived from concrete comparisons — never hardcoded.
+ * Pure anti-self-certification check (§6.4, §7.4, issue #13 review #4) returning explicit
+ * verification evidence. `independent_from_kernel` is always derived from concrete comparisons.
  */
 export function verifyJudgeIndependence(
   params: JudgeIndependenceParams,
@@ -871,6 +878,9 @@ export function verifyJudgeIndependence(
       evaluated_deep_model: params.evaluatedDeepModel,
       model_distinct_from_fast: null,
       model_distinct_from_deep: null,
+      judge_family_distinct_from_kernel: null,
+      judge_family_distinct_from_provenance: null,
+      provenance_family_conflicts: [],
       judge_provider_present: judgeProviderPresent,
       judge_provider_distinct_from_kernel: null,
       failure_reason: manualIndependent
@@ -892,6 +902,51 @@ export function verifyJudgeIndependence(
     ? params.judgeProvider !== params.kernelProvider
     : false;
 
+  let judgeFamilyDistinctFromKernel: boolean | null = null;
+  let judgeFamilyDistinctFromProvenance: boolean | null = null;
+  let provenanceFamilyConflicts: string[] = [];
+  let familyFailure: string | null = null;
+
+  if (hasModel) {
+    try {
+      const jf = modelFamily(trimmedJudgeModel);
+      const fastFam = params.evaluatedFastModel.includes('/')
+        ? modelFamily(params.evaluatedFastModel)
+        : null;
+      const deepFam = params.evaluatedDeepModel.includes('/')
+        ? modelFamily(params.evaluatedDeepModel)
+        : null;
+      const isMockJudge = jf === 'mock';
+      judgeFamilyDistinctFromKernel = isMockJudge
+        ? true
+        : jf !== fastFam && jf !== deepFam;
+      if (!judgeFamilyDistinctFromKernel) {
+        familyFailure = `Anti-self-certification family violation (issue #13): EVAL_JUDGE_MODEL (${trimmedJudgeModel}, family=${jf}) shares a model family with evaluated kernel models (fast=${params.evaluatedFastModel}, deep=${params.evaluatedDeepModel}).`;
+      }
+
+      if (params.datasetItems && params.datasetItems.length > 0) {
+        try {
+          assertJudgeDistinctFromDataset(trimmedJudgeModel, params.datasetItems);
+          judgeFamilyDistinctFromProvenance = true;
+        } catch (err) {
+          judgeFamilyDistinctFromProvenance = false;
+          if (err instanceof FamilyGuardError) {
+            provenanceFamilyConflicts = err.conflicts.flatMap((c) => c.roles);
+          }
+          if (!familyFailure) {
+            familyFailure = err instanceof Error ? err.message : String(err);
+          }
+        }
+      } else {
+        judgeFamilyDistinctFromProvenance = true;
+      }
+    } catch (err) {
+      judgeFamilyDistinctFromKernel = false;
+      judgeFamilyDistinctFromProvenance = false;
+      familyFailure = err instanceof Error ? err.message : String(err);
+    }
+  }
+
   let failureReason: string | null = null;
   if (!hasModel) {
     failureReason =
@@ -904,6 +959,8 @@ export function verifyJudgeIndependence(
   } else if (!judgeProviderDistinctFromKernel) {
     failureReason =
       'Anti-self-certification violation (§6.4): B-set LLM judge must not reuse the evaluated kernel provider instance.';
+  } else if (familyFailure) {
+    failureReason = familyFailure;
   }
 
   const independent =
@@ -911,7 +968,9 @@ export function verifyJudgeIndependence(
     modelDistinctFromFast &&
     modelDistinctFromDeep &&
     judgeProviderPresent &&
-    judgeProviderDistinctFromKernel;
+    judgeProviderDistinctFromKernel &&
+    judgeFamilyDistinctFromKernel === true &&
+    judgeFamilyDistinctFromProvenance === true;
 
   return {
     independent_from_kernel: independent,
@@ -921,6 +980,9 @@ export function verifyJudgeIndependence(
     evaluated_deep_model: params.evaluatedDeepModel,
     model_distinct_from_fast: modelDistinctFromFast,
     model_distinct_from_deep: modelDistinctFromDeep,
+    judge_family_distinct_from_kernel: judgeFamilyDistinctFromKernel,
+    judge_family_distinct_from_provenance: judgeFamilyDistinctFromProvenance,
+    provenance_family_conflicts: provenanceFamilyConflicts,
     judge_provider_present: judgeProviderPresent,
     judge_provider_distinct_from_kernel: judgeProviderDistinctFromKernel,
     failure_reason: failureReason,
@@ -1026,6 +1088,7 @@ export async function runCoreBSuite(
     evaluatedDeepModel: options.evaluated_models.deep_guide,
     judgeProvider: options.judge_provider,
     kernelProvider: options.provider,
+    datasetItems: items,
   });
 
   const judgeConfig: CoreBSuiteReport['judge_config'] = {
@@ -1046,6 +1109,7 @@ export async function runCoreBSuite(
         file: options.file,
         status: 'empty',
         provider_kind: options.provider_kind,
+        replay_mode: 'open_loop_replay',
         judge_config: judgeConfig,
         total_items: 0,
         evaluated_items: 0,
@@ -1234,7 +1298,9 @@ export async function runCoreBSuite(
     };
   }
 
-  const notes: string[] = [];
+  const notes: string[] = [
+    'REPLAY_MODE=open_loop_replay（开环回放，非在线实时对话）：固定用户历史发言逐轮喂给当前内核存在问答错位。B 集主指标为离线 core_B 提取命中率（core_b_hit_rate）；收敛精确率仅作次级参考，不可直接归因于内核。',
+  ];
   if (options.provider_kind === 'mock_blind_stub') {
     notes.push(
       'MODE=mock_blind_stub: B-set replayed through blind stub provider (zero cost). Verifies pipeline wiring only — NOT a core_B quality score (R14).',
@@ -1258,6 +1324,7 @@ export async function runCoreBSuite(
       file: options.file,
       status: budgetExceeded ? 'partial_budget_exceeded' : 'completed',
       provider_kind: options.provider_kind,
+      replay_mode: 'open_loop_replay',
       judge_config: judgeConfig,
       total_items: items.length,
       evaluated_items: results.length,

@@ -53,6 +53,8 @@ export interface PipelineModels {
    */
   interviewer?: string;
   critic?: string;
+  /** Independent LLM judge used during evaluation (must not overlap with any generation or subject role). */
+  judge?: string;
   annotators: readonly string[];
   /** Systems under test (`deep_guide`, `fast_judge`, ...). */
   subject?: readonly string[];
@@ -61,7 +63,7 @@ export interface PipelineModels {
 /**
  * Throws `FamilyGuardError` when two independent roles resolve to the same family.
  * Roles are grouped: `roleplay` + `interviewer` form one `simulator` group and all `subject`
- * models form one group; every other role (including each annotator) stands alone.
+ * models form one group; every other role (including `judge` and each annotator) stands alone.
  */
 export function assertDistinctFamilies(models: PipelineModels): void {
   const entries: Array<{ role: string; group: string; id: string }> = [
@@ -75,6 +77,9 @@ export function assertDistinctFamilies(models: PipelineModels): void {
   }
   if (models.critic !== undefined) {
     entries.push({ role: 'critic', group: 'critic', id: models.critic });
+  }
+  if (models.judge !== undefined) {
+    entries.push({ role: 'judge', group: 'judge', id: models.judge });
   }
   models.annotators.forEach((id, i) => {
     entries.push({ role: `annotator[${i}]`, group: `annotator[${i}]`, id });
@@ -100,5 +105,62 @@ export function assertDistinctFamilies(models: PipelineModels): void {
   if (conflicts.length > 0) {
     const detail = conflicts.map((c) => `${c.family}: ${c.roles.join(', ')}`).join('; ');
     throw new FamilyGuardError(`Model family conflict (${detail})`, conflicts);
+  }
+}
+
+export interface ProvenanceModelHolder {
+  id?: string;
+  provenance?: {
+    models?: {
+      persona?: string;
+      roleplay?: string;
+      interviewer?: string;
+      critic?: string;
+      annotators?: readonly string[];
+    };
+  };
+}
+
+/**
+ * Verifies that an evaluation judge model does not share a model family with any model recorded
+ * in `provenance.models` across the evaluated dataset items (issue #13 review #4).
+ */
+export function assertJudgeDistinctFromDataset(
+  judgeModel: string,
+  items: readonly ProvenanceModelHolder[],
+): void {
+  const judgeFamily = modelFamily(judgeModel);
+  const conflictedRoles = new Set<string>();
+  const conflictedIds: string[] = [];
+
+  for (const item of items) {
+    const pm = item.provenance?.models;
+    if (!pm) continue;
+    const itemRoles: Array<[string, string | undefined]> = [
+      ['persona', pm.persona],
+      ['roleplay', pm.roleplay],
+      ['interviewer', pm.interviewer],
+      ['critic', pm.critic],
+      ...(pm.annotators ?? []).map((id, i): [string, string] => [`annotator[${i}]`, id]),
+    ];
+    let itemHit = false;
+    for (const [role, modelId] of itemRoles) {
+      if (!modelId) continue;
+      if (modelFamily(modelId) === judgeFamily) {
+        conflictedRoles.add(`${role}=${modelId}`);
+        itemHit = true;
+      }
+    }
+    if (itemHit && item.id) conflictedIds.push(item.id);
+  }
+
+  if (conflictedRoles.size > 0) {
+    const roles = ['judge', ...conflictedRoles];
+    const sampleIds = conflictedIds.slice(0, 5).join(', ');
+    const more = conflictedIds.length > 5 ? ` (+${conflictedIds.length - 5} more)` : '';
+    throw new FamilyGuardError(
+      `Judge model family conflict (${judgeFamily}): judge=${judgeModel} overlaps dataset provenance [${[...conflictedRoles].join(', ')}] in items [${sampleIds}${more}]`,
+      [{ family: judgeFamily, roles }],
+    );
   }
 }

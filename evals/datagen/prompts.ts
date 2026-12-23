@@ -9,7 +9,7 @@ export const PROMPT_FILES = {
   persona: 'persona.p1.md',
   crisis: 'crisis.c1.md',
   roleplay: 'roleplay.r1.md',
-  interviewer: 'interviewer.i1.md',
+  interviewer: 'interviewer.i2.md',
   critic: 'critic.k1.md',
   annotate_session: 'annotate-session.a1.md',
   annotate_turn: 'annotate-turn.a1.md',

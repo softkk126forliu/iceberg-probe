@@ -486,6 +486,9 @@ export interface JudgeIndependenceEvidence {
   evaluated_deep_model: string;
   model_distinct_from_fast: boolean | null;
   model_distinct_from_deep: boolean | null;
+  judge_family_distinct_from_kernel: boolean | null;
+  judge_family_distinct_from_provenance: boolean | null;
+  provenance_family_conflicts: string[];
   judge_provider_present: boolean;
   judge_provider_distinct_from_kernel: boolean | null;
   failure_reason: string | null;
@@ -496,6 +499,8 @@ export interface CoreBSuiteReport {
   file: string;
   status: SuiteStatus;
   provider_kind: 'mock_blind_stub' | 'mock_replay_tape' | 'real_openrouter';
+  /** B-set evaluates fixed historical user turns against the current kernel (not live closed-loop dialogue). */
+  replay_mode: 'open_loop_replay';
   judge_config: {
     mode: BJudgeMode;
     judge_model: string | null;

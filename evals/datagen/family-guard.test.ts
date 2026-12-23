@@ -6,6 +6,7 @@ import {
 } from '../schema.js';
 import {
   assertDistinctFamilies,
+  assertJudgeDistinctFromDataset,
   FamilyGuardError,
   modelFamily,
 } from './family-guard.js';
@@ -50,6 +51,40 @@ test('assertDistinctFamilies rejects interviewer sharing a family with a non-sim
     () => assertDistinctFamilies({ ...MODELS, interviewer: 'qwen/qwen3-32b' }),
     /qwen: interviewer, annotator\[0\]/,
   );
+});
+
+test('assertDistinctFamilies & assertJudgeDistinctFromDataset reject judge overlapping simulator or annotator family', () => {
+  assert.doesNotThrow(() => assertDistinctFamilies({ ...MODELS, judge: 'z-ai/glm-5.4' }));
+  assert.throws(
+    () => assertDistinctFamilies({ ...MODELS, judge: 'google/gemini-2.5-pro' }),
+    /google: roleplay, interviewer, judge/,
+  );
+  assert.throws(
+    () => assertDistinctFamilies({ ...MODELS, judge: 'alibaba/qwen3-235b' }),
+    /qwen: judge, annotator\[0\]/,
+  );
+
+  const syntheticB = [
+    {
+      id: 'B-011',
+      provenance: {
+        models: {
+          persona: 'amazon/nova-pro-v1',
+          roleplay: 'qwen/qwen-plus',
+          interviewer: 'qwen/qwen-plus',
+          critic: 'mistralai/pixtral-large-2502',
+          annotators: ['meta-llama/llama-3.3-70b-instruct', 'cohere/command-a'],
+        },
+      },
+    },
+    { id: 'B-001', provenance: {} },
+  ];
+
+  assert.throws(
+    () => assertJudgeDistinctFromDataset('qwen/qwen3-235b-a22b-2507', syntheticB),
+    (e: unknown) => e instanceof FamilyGuardError && /qwen/.test(e.message) && /B-011/.test(e.message),
+  );
+  assert.doesNotThrow(() => assertJudgeDistinctFromDataset('z-ai/glm-5.4', syntheticB));
 });
 
 function crisisItem(extra: Record<string, unknown>): Record<string, unknown> {

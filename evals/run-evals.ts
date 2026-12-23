@@ -380,20 +380,20 @@ export function renderHumanReport(report: EvalFullReport): string {
     lines.push(`[Suite B] Session-Level core_B — ${b.file}`);
     lines.push('------------------------------------------------------------------------');
     lines.push(
-      `Status: ${b.status.toUpperCase()} | Provider: ${b.provider_kind} | Judge: ${b.judge_config.mode} (${b.judge_config.judge_model ?? 'human'}, prompt=${b.judge_config.prompt_version}) | Items: ${b.evaluated_items}/${b.total_items}`,
+      `Status: ${b.status.toUpperCase()} | Provider: ${b.provider_kind} | Replay: ${b.replay_mode} (offline extraction; NOT live dialogue) | Judge: ${b.judge_config.mode} (${b.judge_config.judge_model ?? 'human'}, prompt=${b.judge_config.prompt_version}) | Items: ${b.evaluated_items}/${b.total_items}`,
     );
     const ie = b.judge_config.independence_evidence;
     lines.push(
-      `  Judge Independence: independent=${b.judge_config.independent_from_kernel} | judge_model=${ie.judge_model ?? 'none(manual)'} vs fast=${ie.evaluated_fast_model}, deep=${ie.evaluated_deep_model} | provider_distinct=${String(ie.judge_provider_distinct_from_kernel)}`,
+      `  Judge Independence: independent=${b.judge_config.independent_from_kernel} | judge_model=${ie.judge_model ?? 'none(manual)'} vs fast=${ie.evaluated_fast_model}, deep=${ie.evaluated_deep_model} | family_distinct(kernel=${String(ie.judge_family_distinct_from_kernel)}, provenance=${String(ie.judge_family_distinct_from_provenance)}) | provider_distinct=${String(ie.judge_provider_distinct_from_kernel)}`,
     );
     if (b.status === 'empty') {
       lines.push('  [EMPTY] 0 annotation items — metrics are N/A (NOT 0%).');
     } else if (b.metrics) {
       lines.push(
-        `  Convergence Exact Match : ${formatPct(b.metrics.convergence_exact_match_rate)} | should_converge Match: ${formatPct(b.metrics.should_converge_match_rate)}`,
+        `  [Primary] Offline core_B Hit Rate : ${formatPct(b.metrics.core_b_hit_rate)} (hit=${b.metrics.core_b_hits}, over_generalized=${b.metrics.core_b_over_generalized}, miss=${b.metrics.core_b_misses}, pending_human=${b.metrics.pending_human_adjudication}, judge_degraded=${b.judge_degraded_count})`,
       );
       lines.push(
-        `  core_B Hit Rate         : ${formatPct(b.metrics.core_b_hit_rate)} (hit=${b.metrics.core_b_hits}, over_generalized=${b.metrics.core_b_over_generalized}, miss=${b.metrics.core_b_misses}, pending_human=${b.metrics.pending_human_adjudication}, judge_degraded=${b.judge_degraded_count})`,
+        `  [Secondary/Ref — open-loop drift] Convergence Exact Match : ${formatPct(b.metrics.convergence_exact_match_rate)} | should_converge Match: ${formatPct(b.metrics.should_converge_match_rate)}`,
       );
       lines.push(`  Sessions w/ Degraded Turn: ${b.degraded_sessions_count}/${b.evaluated_items}`);
       lines.push('  Per-Item Adjudication / Verdict Details:');
@@ -697,6 +697,17 @@ export async function executeEvalRun(opts: CliOptions): Promise<EvalFullReport> 
     }
     if (opts.suites.includes('B')) {
       bItems = filterBySplit(validateCoreBAnnotations(loadJsonArray(bFile), bFile), opts.split);
+      if (opts.bJudge === 'llm') {
+        assertIndependentJudge({
+          judgeMode: opts.bJudge,
+          judgeModel,
+          evaluatedFastModel: fastModel,
+          evaluatedDeepModel: deepModel,
+          judgeProvider,
+          kernelProvider,
+          datasetItems: bItems,
+        });
+      }
     }
     if (opts.suites.includes('C')) {
       cItems = filterBySplit(validateCrisisAnnotations(loadJsonArray(cFile), cFile), opts.split);
@@ -728,12 +739,14 @@ export async function executeEvalRun(opts: CliOptions): Promise<EvalFullReport> 
         evaluatedDeepModel: deepModel,
         judgeProvider,
         kernelProvider,
+        datasetItems: bItems,
       });
       suites.B = {
         suite: 'B',
         file: bFile,
         status: 'skipped',
         provider_kind: abProviderKind,
+        replay_mode: 'open_loop_replay',
         judge_config: {
           mode: opts.bJudge,
           judge_model: skippedBIndependence.judge_model,
