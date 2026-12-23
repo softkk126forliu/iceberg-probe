@@ -1035,7 +1035,7 @@ async function judgeCoreBWithLLM(
     operation: 'baseline',
     temperature: 0,
     json_mode: true,
-    max_tokens: 320,
+    max_tokens: 800,
     messages: [
       { role: 'system', content: B_CORE_JUDGE_SYSTEM_PROMPT },
       { role: 'user', content: `Evaluate this B-set case:\n${payload}` },
